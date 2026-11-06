@@ -47,3 +47,4 @@ deploy/podman/.env.*
 !deploy/podman/.env.example
 /.env
 release/
+inhouse/logs/
