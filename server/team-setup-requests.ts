@@ -117,6 +117,8 @@ interface Options {
   deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<void>;
   /** Why deleting this bot would be refused now, as a person's hold reaches it; null when it would not. */
   deletionRefusal(botId: string): string | null;
+  /** Called once for each bot a setup created, after the store saved it: starter notes and the like. */
+  seedBot?(botId: string, request: TeamSetupRequest): void;
 }
 
 type RequestFrom = { botId: string; name: string; color: string };
@@ -382,6 +384,7 @@ export class TeamSetupRequestService {
       return bot ? [{ id: bot.id, profile: profileSnapshot(bot) }] : [];
     });
     const result = this.options.store.applyTeamSetup(request, this.options.newBotApproval?.());
+    for (const bot of result.bots) if (bot.action === "created") this.options.seedBot?.(bot.id, request);
     for (const { id, profile } of before) {
       const bot = this.options.store.bot(id);
       if (bot) recordProfileChange(id, actor, via, profile, profileSnapshot(bot));
