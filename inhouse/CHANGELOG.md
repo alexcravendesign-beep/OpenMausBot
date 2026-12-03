@@ -2,6 +2,17 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-03 — fork synced to upstream 0.1.193 (from 0.1.149, 6,616 upstream commits)
+What: `inhouse` rebased onto upstream `897684ee7` on the Studio (the box script stops on conflicts). Three conflicts,
+all from upstream refactors of lines we touch: the starter-notes hook now sits in upstream's new `applySetup`
+(`server/team-setup-requests.ts`, +3) and beside its `newBotApproval` option (`server/index.ts`); the `--public-url`
+line in `server/cli.ts` moved onto upstream's tailnet-fallback code (same 2 lines, file stays at its pin).
+Dropped: our 10 Nov plan-usage fix. Upstream now marks a Claude instance with `requireApiKey` as `noUsage` itself, so
+"Claude (API key)" is no longer held by the plan limit without our patch. 16 in-house commits remain.
+Why: both instances were far behind (production 0.1.140, dev 0.1.149); Nick asked for both to be updated.
+Verify: typecheck, lint, and the tests of every file we change (starter notes, team setup, full-test script, plan usage,
+brand, cli, file-size ratchet) green on the Studio. The full 3.5 h suite has not run on this sha.
+
 ## 2026-11-08 — Tracked risk: loopback service trust
 What: documented the loopback service-trust posture from `server/request-auth.ts:35-38`:
 > Open risk: a bot's shell is a loopback caller too, so it can do everything the Slack worker does: post into any bot's thread through the guarded route, including an existing Full-access thread, open new Full-access threads while the operator's shared Full access is on, stop a request and decline a card. Planned fix: a relay token only the Slack worker holds, so these routes stop answering session-less loopback.
