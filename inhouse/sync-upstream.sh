@@ -3,12 +3,22 @@
 # affected by our diff against main (vitest --changed main), push. Stops on conflict and says so.
 # Upstream CI covers upstream's own changes. The whole suite (~3.5 h here) is inhouse/full-test.sh,
 # which gates release.sh. Logs: inhouse/logs/<step>.log
+# Before the rebase it writes the automation-changes report (inhouse/automation-changes.py) and stops until you
+# have read it: READ_UPSTREAM=<version it names> inhouse/sync-upstream.sh
 set -euo pipefail
 export PATH=$HOME/.local/bin:$PATH NODE_OPTIONS=--max-old-space-size=8192
 cd "$(dirname "$0")/.."
 LOG=inhouse/logs; mkdir -p "$LOG"
 if [ -n "$(git status --porcelain)" ]; then echo "working tree not clean; commit or stash first" >&2; exit 2; fi
-git fetch -q upstream
+git fetch -q upstream --tags
+from=$(git describe --tags --abbrev=0 --match 'v*' "$(git merge-base inhouse upstream/main)")
+to=$(git describe --tags --match 'v*' upstream/main)
+if [ "$from" != "$to" ] && [ "${READ_UPSTREAM:-}" != "$to" ]; then
+  python3 -I inhouse/automation-changes.py "$from" "$to" >/dev/null
+  echo "Upstream $from -> $to. Read inhouse/logs/automation-changes-$from-$to.md (sections 1-3: limits, automation" >&2
+  echo "limits, provider terms), decide on anything that would stop a Craven or 8zero8 job, then run:" >&2
+  echo "  READ_UPSTREAM=$to inhouse/sync-upstream.sh" >&2; exit 5
+fi
 git checkout -q main && git merge -q --ff-only upstream/main
 git checkout -q inhouse
 before=$(git rev-parse --short HEAD)
