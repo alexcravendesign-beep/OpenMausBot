@@ -2,6 +2,26 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-08 — images in any turn (upstream's person-only rule switched off)
+What: a bot makes images in any turn here, not only one a person's own message started. One hook,
+`server/inhouse-images.ts` (`imagesInAnyTurn()`), read at the three places upstream refuses: `generate_image` /
+`edit_image` (`server/routes/image-tools.ts`), and the engine's own picture tool being switched off for the turn and its
+picture being dropped on landing (`server/engine-images.ts`, upstream #8314, first in 0.1.194). The bot is no longer told
+its tool is off in turns no person started. The images per reply, the day's cap and a bot's own Images switch still hold.
+Clips and speech keep upstream's person-only rule. `OMB_IMAGES_PERSON_ONLY=1` restores upstream's rule;
+`server/testing/setup.ts` sets it and `scripts/control-omb.ts` passes it to test servers, so upstream's own tests run
+unchanged against upstream's behaviour.
+Why: the P1 mail alert starts most picture jobs on the Craven system (Lisa's emails), and every hand-off down that chain
+was refused, so each one needed a typed message from Nick. Nick: it is an agent system, images at any time.
+Core files touched: 4 (+1 import and 1 condition in image-tools.ts; +1 import and 3 conditions in engine-images.ts;
++2 lines in testing/setup.ts; +2 lines in control-omb.ts), plus the hook and its test.
+Verify: `server/inhouse-images.test.ts` (in-house behaviour, limits still holding, and the env switch back), upstream's
+`engine-images`, `image-tools` and the two real-server image suites green with the switch set.
+**On every upstream sync:** if `inhouse-images.test.ts` fails or one of the two files conflicts, upstream has moved or
+added a person-only image check. Find the new check (`grep -rn "notPerson\|personTurn" server/routes/image-tools.ts
+server/engine-images.ts`) and put `imagesInAnyTurn()` in front of it. After the restart, prove it on the box with a job
+the mail alert started, not a typed one.
+
 ## 2026-12-08 — fork synced to upstream 0.1.198 (from 0.1.193)
 What: `inhouse` rebased onto the `v0.1.198` release tag on the Studio. One conflict, again the `--public-url` line in
 `server/cli.ts`, now carried on upstream's 8443/10000 tailnet-listener line (file stays at its pin). The 8 Nov import

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
 import type { MediaCardAsk } from "../../shared/media-card.ts";
 import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
+import { imagesInAnyTurn } from "../inhouse-images.ts";
 import {
   generateImage, generateImageWith, imageChosenInSettings, imageGenerationReady, imageProviderKey, imageProviderName, imageSlots, markupProblem, pngInfo, shouldUseFallback,
   type GeneratedImage, type GeneratedSlotImage, type ImageCredentials, type ImageInput, type ImageRequest, type ImageSlot,
@@ -141,7 +142,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
   }
   const { prompt, aspect, provider, format, frames, frameDurationMs, references: referencePaths, save_as: saveAs } = parsed.data;
-  if (!deps.personTurn) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
+  if (!deps.personTurn && !imagesInAnyTurn()) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
   const limit = deps.cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT;
