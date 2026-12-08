@@ -2,6 +2,16 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-08 — fork synced to upstream 0.1.198 (from 0.1.193)
+What: `inhouse` rebased onto the `v0.1.198` release tag on the Studio. One conflict, again the `--public-url` line in
+`server/cli.ts`, now carried on upstream's 8443/10000 tailnet-listener line (file stays at its pin). The 8 Nov import
+split in `server/index.ts` is undone: upstream's file sits exactly on its size pin, so our extra line failed the ratchet;
+`seedStarterNotes` is imported on the shared line again, as in the original fix. 17 in-house commits plus this one.
+Why: Nick asked for both live systems to be upgraded, one at a time. 0.1.195 moves Claude bots to the official Claude
+Agent SDK; 0.1.197 restores that SDK in npm-installed servers.
+Verify: typecheck, lint and the tests of every file we change green on the Studio; on the box, a real Claude turn after
+the restart. The full 3.5 h suite has not run on this sha.
+
 ## 2026-12-03 — fork synced to upstream 0.1.193 (from 0.1.149, 6,616 upstream commits)
 What: `inhouse` rebased onto upstream `897684ee7` on the Studio (the box script stops on conflicts). Three conflicts,
 all from upstream refactors of lines we touch: the starter-notes hook now sits in upstream's new `applySetup`
