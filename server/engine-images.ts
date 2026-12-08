@@ -8,7 +8,7 @@ import type { ToolScope } from "../shared/tool-scope.ts";
 import { engineImageTool, type EngineImageFacts, type EngineImageTool } from "../shared/engine-images.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./drivers/codex-catalog.ts";
 import type { ImageDailyCap } from "./image-daily-cap.ts";
-import { imagesInAnyTurn } from "./inhouse-images.ts";
+import { imagesInAnyTurn, ownPictureToolFirst } from "./inhouse-images.ts";
 
 const PAID_BY: Record<EngineImageTool["engine"], string> = { codex: "it is counted against the person's ChatGPT plan", grok: "it works only if the person's Grok account has SuperGrok" };
 
@@ -29,13 +29,13 @@ export function botEngineImageTool(
 export function engineImagesPrompt({ appTools, engine }: { appTools: boolean; engine: EngineImageTool | null }): string {
   if (!engine) return "";
   const names = engine.tools.join(" or ");
-  if (appTools) {
+  if (appTools && !ownPictureToolFirst()) {
     return ` For pictures use generate_image, the picture provider the person chose. Use your own ${names} tool only when the person asks for it.`;
   }
   const video = engine.engine === "grok"
     ? " A video you make is saved in your engine's own folder: copy it into your working folder and send it with attach_file."
     : "";
-  return ` To make a picture, use your own ${names} tool: ${PAID_BY[engine.engine]}, it needs no image key, and the picture is attached to your reply. Never ask the person for an image key.${imagesInAnyTurn() ? "" : " The tool is off in turns no person started."}${video}`;
+  return ` To make a picture, use your own ${names} tool: ${PAID_BY[engine.engine]}, it needs no image key, and the picture is attached to your reply. Never ask the person for an image key.${imagesInAnyTurn() ? "" : " The tool is off in turns no person started."}${appTools ? " Make every picture with it, in any job, whoever started the job: do not use generate_image." : ""}${video}`;
 }
 
 export const ENGINE_IMAGE_DROPPED = {

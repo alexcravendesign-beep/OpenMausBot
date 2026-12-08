@@ -7,3 +7,9 @@
 export function imagesInAnyTurn(env: Record<string, string | undefined> = process.env): boolean {
   return env.OMB_IMAGES_PERSON_ONLY !== "1";
 }
+
+/** Whether a bot whose engine has its own picture tool is told to make every picture with it, on the plan the
+ * sign-in already pays for, even when a paid picture provider is set up for generate_image. Upstream says the reverse. */
+export function ownPictureToolFirst(env: Record<string, string | undefined> = process.env): boolean {
+  return env.OMB_IMAGES_PERSON_ONLY !== "1";
+}
