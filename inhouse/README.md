@@ -11,7 +11,10 @@ and we keep our diff against it as small as possible so upstream releases keep f
   and is sent as a PR to upstream, so the patch leaves our stack.
 
 ## Daily loop
-    inhouse/sync-upstream.sh      # fetch upstream, ff main, rebase inhouse, typecheck,
+    inhouse/sync-upstream.sh      # first run stops with the automation-changes report for the new upstream
+                                  # version (limit numbers, limits on automations, provider terms); read it
+    READ_UPSTREAM=<version> inhouse/sync-upstream.sh
+                                  # then: fetch upstream, ff main, rebase inhouse, typecheck,
                                   # vitest --changed main (tests our diff touches), push. Minutes.
     inhouse/build.sh              # full build (UI + server), 8 GB node heap, ~5 min
     inhouse/install-fork.sh       # package exactly like npm does, install as the maus openmausbot

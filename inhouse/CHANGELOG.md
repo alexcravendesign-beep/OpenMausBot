@@ -2,6 +2,19 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-08 — automation-changes report before every upstream update
+
+What: `inhouse/automation-changes.py <from> <to>` reads every merged upstream pull request's description in the range
+(upstream commit messages carry no notes) and reports: 1. limit constants whose value changed (`*_CAP`, `*_LIMIT`,
+`*_STOP_AT`, per-day, per-turn), with the pull request; 2. lines pairing routines / webhooks / no-person turns with a
+refusal, drop, cap or owner-only rule, plus pull request titles about a limit; 3. lines citing a provider's terms;
+4. "Behaviour changes" sections; 5. files we patch that upstream changed. `sync-upstream.sh` runs it before the rebase
+and stops until `READ_UPSTREAM=<version>` says it was read.
+Why: #8314 (0.1.194) dropped pictures made in routines and reached the boxes unread; the release notes are not enough.
+Core files touched: none. Verify: `inhouse/automation-changes.py v0.1.193 v0.1.194` lists #8314 in sections 2, 3 and 4;
+`v0.1.198 v0.1.199` lists `IMAGE_DAILY_CAP: 50 -> 100` (#8831) in section 1. About 4 s for 180 pull requests.
+Section 2 is a reading list, not a verdict: expect 10-25 entries, most harmless.
+
 ## 2026-12-08 — a Codex bot makes every picture with its own tool (upstream's "generate_image first" switched off)
 
 Upstream #8314 also changed what a Codex bot is told when a picture provider (an OpenAI image key) is set up: "For
