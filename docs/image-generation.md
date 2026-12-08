@@ -33,10 +33,10 @@ link from the avatar editor opens it in Simple mode too). Choose:
   counted on disk so a restart does not reset it, starting again at local
   midnight. There is no setting for it. Avatars made in Settings are not
   counted; images an engine makes with its own tool are.
-- **Only for a person**: `generate_image` makes an image only in a turn a
-  person's own message started (or work handed on from one). A routine, a
-  webhook, an outside app or a guest's turn is refused with a line the bot
-  can pass on, so nothing spends the image key unattended.
+- **Any turn (in-house)**: on this install `generate_image` makes an image in
+  any turn, including a routine's, a webhook's or work handed on from one
+  (`server/inhouse-images.ts`). Upstream makes one only in a turn a person's
+  own message started; `OMB_IMAGES_PERSON_ONLY=1` restores that.
 - **Connections**: each chosen provider's card says which connection it uses,
   such as "Uses your OpenAI connection". A provider is connected once, with an
   API key under **API keys**, and images use that key. A provider with no
@@ -153,16 +153,16 @@ the person asks for it.
 
 The same limits hold:
 
-- **Only for a person**: a turn no person's message started (a routine, a
-  check-back, a webhook, an app, a guest, a room goal's coordinator) starts
-  the engine with its image tool off (`features.image_generation=false` for
-  Codex). Titles, suggested replies and other background calls run with it
-  off too.
+- **Any turn (in-house)**: on this install the engine's image tool stays on
+  in a turn no person's message started (a routine, a check-back, a webhook,
+  an app, a room goal's coordinator); upstream starts those with it off
+  (`features.image_generation=false` for Codex). Titles, suggested replies
+  and other background calls still run with it off.
 - **A day's images**: once today's 50 are made, turns start with the tool off.
 - **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
   image past the limit is already made; it is not attached, and the chat
-  shows a line saying why. The same holds for an image from a turn no person
-  started, and for one made after the day's cap was reached during the turn.
+  shows a line saying why. The same holds for one made after the day's cap
+  was reached during the turn.
 - A bot whose person turned off **Images** in its tools gets neither tool.
 
 ## When the backup is used

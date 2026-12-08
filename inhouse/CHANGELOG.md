@@ -11,6 +11,10 @@ its tool is off in turns no person started. The images per reply, the day's cap 
 Clips and speech keep upstream's person-only rule. `OMB_IMAGES_PERSON_ONLY=1` restores upstream's rule;
 `server/testing/setup.ts` sets it and `scripts/control-omb.ts` passes it to test servers, so upstream's own tests run
 unchanged against upstream's behaviour.
+What bots read says the same: `skills/video-studio/SKILL.md` no longer tells a bot that `generate_image` works only in
+turns the person started (it still says so for clips and speech), and `docs/image-generation.md` describes the in-house
+rule. Found on VM 204's first routine slot after the patch: the designer had the tool, read that skill line, and stood
+down without calling it. The guard test now scans every bundled skill for that claim.
 Why: the P1 mail alert starts most picture jobs on the Craven system (Lisa's emails), and every hand-off down that chain
 was refused, so each one needed a typed message from Nick. Nick: it is an agent system, images at any time.
 Core files touched: 4 (+1 import and 1 condition in image-tools.ts; +1 import and 3 conditions in engine-images.ts;
