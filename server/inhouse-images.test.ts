@@ -1,6 +1,6 @@
 // In-house guard: a turn no person started makes images here. If an upstream sync moves or re-adds the person-only
 // check somewhere server/inhouse-images.ts does not reach, these fail during the sync instead of on the box.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -98,6 +98,16 @@ describe("in-house: images in any turn", () => {
     const text = engineImagesPrompt({ appTools: false, engine: { engine: "codex", tools: ["image_gen.imagegen"] } });
     expect(text).toContain("use your own image_gen.imagegen tool");
     expect(text).not.toContain("no person started");
+  });
+});
+
+describe("in-house: what bots read about images", () => {
+  it("no bundled skill tells a bot that generate_image needs a turn the person started", () => {
+    const skills = join(import.meta.dirname, "..", "skills");
+    const claims = readdirSync(skills, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".md"))
+      .filter((file) => /generate_image[^.]*work only in turns the person started/s.test(readFileSync(join(skills, file), "utf8")));
+    expect(claims).toEqual([]);
   });
 });
 
