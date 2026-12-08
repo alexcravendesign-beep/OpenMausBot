@@ -8,6 +8,7 @@ import type { ToolScope } from "../shared/tool-scope.ts";
 import { engineImageTool, type EngineImageFacts, type EngineImageTool } from "../shared/engine-images.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./drivers/codex-catalog.ts";
 import type { ImageDailyCap } from "./image-daily-cap.ts";
+import { imagesInAnyTurn } from "./inhouse-images.ts";
 
 const PAID_BY: Record<EngineImageTool["engine"], string> = { codex: "it is counted against the person's ChatGPT plan", grok: "it works only if the person's Grok account has SuperGrok" };
 
@@ -34,7 +35,7 @@ export function engineImagesPrompt({ appTools, engine }: { appTools: boolean; en
   const video = engine.engine === "grok"
     ? " A video you make is saved in your engine's own folder: copy it into your working folder and send it with attach_file."
     : "";
-  return ` To make a picture, use your own ${names} tool: ${PAID_BY[engine.engine]}, it needs no image key, and the picture is attached to your reply. Never ask the person for an image key. The tool is off in turns no person started.${video}`;
+  return ` To make a picture, use your own ${names} tool: ${PAID_BY[engine.engine]}, it needs no image key, and the picture is attached to your reply. Never ask the person for an image key.${imagesInAnyTurn() ? "" : " The tool is off in turns no person started."}${video}`;
 }
 
 export const ENGINE_IMAGE_DROPPED = {
@@ -71,12 +72,12 @@ export function createEngineImages(deps: EngineImagesDeps) {
      * pictures on, and today's cap has room. */
     turn(threadId: string, personTurn: boolean, toolsOff?: readonly string[]): { noEngineImages?: true } {
       person.set(threadId, personTurn);
-      return personTurn && !toolsOff?.includes("images") && !deps.daily.full() ? {} : { noEngineImages: true };
+      return (personTurn || imagesInAnyTurn()) && !toolsOff?.includes("images") && !deps.daily.full() ? {} : { noEngineImages: true };
     },
     /** Throws EngineImageRefused when a picture the engine made may not land in the reply; `inReply` is the pictures the
      * reply already has. A refused picture was made already, so it is dropped with the line saying why. */
     land(threadId: string, inReply: number): void {
-      if (!(person.get(threadId) ?? deps.personTurn(threadId))) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.notPerson);
+      if (!imagesInAnyTurn() && !(person.get(threadId) ?? deps.personTurn(threadId))) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.notPerson);
       const limit = deps.maxPerTurn() ?? IMAGE_MAX_PER_TURN_DEFAULT;
       if (inReply >= limit) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.perReply(limit));
       if (!deps.daily.reserve()) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.daily(deps.daily.cap));
