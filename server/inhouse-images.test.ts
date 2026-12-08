@@ -99,6 +99,15 @@ describe("in-house: images in any turn", () => {
     expect(text).toContain("use your own image_gen.imagegen tool");
     expect(text).not.toContain("no person started");
   });
+
+  it("with a picture provider set up too, a Codex bot is still told to make every picture with its own tool", () => {
+    const text = engineImagesPrompt({ appTools: true, engine: { engine: "codex", tools: ["image_gen.imagegen"] } });
+    expect(text).toContain("use your own image_gen.imagegen tool");
+    expect(text).toContain("counted against the person's ChatGPT plan");
+    expect(text).toContain("do not use generate_image");
+    expect(text).not.toContain("only when the person asks for it");
+    expect(engineImagesPrompt({ appTools: true, engine: null })).toBe("");
+  });
 });
 
 describe("in-house: what bots read about images", () => {

@@ -2,6 +2,22 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-08 — a Codex bot makes every picture with its own tool (upstream's "generate_image first" switched off)
+
+Upstream #8314 also changed what a Codex bot is told when a picture provider (an OpenAI image key) is set up: "For
+pictures use generate_image... Use your own image_gen tool only when the person asks for it." On the 8zero8 box that
+line made the GoatHost Designer refuse its own tool in a routine job, because a teammate is not the person. Nick's
+rule: every image is made with Codex's own tool, on the ChatGPT plan, at all times.
+
+- `server/inhouse-images.ts`: `ownPictureToolFirst()`, same switch as `imagesInAnyTurn()` (`OMB_IMAGES_PERSON_ONLY=1`
+  restores upstream).
+- `server/engine-images.ts` `engineImagesPrompt`: with a provider set up, a bot whose engine has its own picture tool is
+  told to use that tool in any job and not to use generate_image. A bot with no tool of its own (Claude) is unchanged.
+- Guard: `server/inhouse-images.test.ts`.
+
+**On every upstream sync:** re-read `engineImagesPrompt` and the "Pictures" prompt part. If upstream rewords it, keep
+the in-house branch and re-run the guard test.
+
 ## 2026-12-08 — images in any turn (upstream's person-only rule switched off)
 What: a bot makes images in any turn here, not only one a person's own message started. One hook,
 `server/inhouse-images.ts` (`imagesInAnyTurn()`), read at the three places upstream refuses: `generate_image` /
