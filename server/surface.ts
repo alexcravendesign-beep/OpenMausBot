@@ -4,6 +4,7 @@ import { canUseMcpServer } from "../shared/tool-scope.ts";
 import { placeRowText, type PlaceRow, type PlaceSource } from "../shared/place-view.ts";
 import { PLAIN_WORDS } from "./local-computer-guidance.ts";
 import { theirComputer, type LentPlatform } from "./lent-computers.ts";
+import { hostToolsSentence } from "./inhouse-host-tools.ts";
 export type { Surface, PlaceSource };
 
 /** The bot's "Works on" setting; undefined = Auto. */
@@ -359,5 +360,5 @@ export function surfacePrompt(
   if (opts.thisComputer && !opts.cloudHome && !reportBack && mounted.computer !== "local") {
     text += ownFilesSentence(opts.thisComputer, mounted.computer, Boolean(opts.canSelect), opts.lentToServer);
   }
-  return text + (opts.note ?? "");
+  return text + (opts.note ?? "") + hostToolsSentence();
 }
