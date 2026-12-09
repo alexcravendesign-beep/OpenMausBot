@@ -37,6 +37,11 @@ pictures use generate_image... Use your own image_gen tool only when the person 
 line made the GoatHost Designer refuse its own tool in a routine job, because a teammate is not the person. Nick's
 rule: every image is made with Codex's own tool, on the ChatGPT plan, at all times.
 
+- **9 Dec 2026: team direction counts.** `server/inhouse-team-direction.ts` replaces upstream's CONSENT_RULE ("no bot's
+  message is approval"), the "untrusted content" note for work not traced to the user's typed line, and the
+  "information only" note on a teammate's message, so work and approvals ALEX or a teammate hands on (including Flow
+  credits from an email or routine job) are acted on. Off under `OMB_SURFACE_STRICT=1`. Guard:
+  `server/inhouse-team-direction.test.ts`.
 - `server/inhouse-images.ts`: `ownPictureToolFirst()`, same switch as `imagesInAnyTurn()` (`OMB_IMAGES_PERSON_ONLY=1`
   restores upstream).
 - `server/engine-images.ts` `engineImagesPrompt`: with a provider set up, a bot whose engine has its own picture tool is
