@@ -2,6 +2,21 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-09 — bots run flowctl from their own shell, whatever computer the turn has
+
+What: `server/inhouse-host-tools.ts` adds one sentence to the end of every turn's surface text (`surfacePrompt` in
+`server/surface.ts`): command-line tools installed on this server for a named service, above all flowctl, are ordinary
+tools; run them from the bot's own shell on this server, not inside the Local VM, whatever computer, browser or Works on
+setting the turn has; the no-substitute and "Works on is Off" lines do not cover them. The mounted computer and browser
+stay the bot's for everything else.
+Why: Nick, 9 Dec 2026: "GPT designer should be able to use the browser and have use of his computer." Upstream's
+"Do not substitute ... a shell-launched browser, or another automation path" line and the Off note read to a Codex bot
+as a ban on flowctl, so GPT Designer refused paid Flow work in every thread ALEX opened (auto picked the Local VM, and
+Off said it could not open a page). Claude bots ignored the line, so the Explainer team carried on.
+Core files touched: 2 (`server/surface.ts` +2/-1, `server/testing/setup.ts` +2). Upstream tests run with
+`OMB_SURFACE_STRICT=1` and see upstream's wording unchanged. Verify: `server/inhouse-host-tools.test.ts` passes; on the
+box, a GPT Designer thread on the Local VM runs `FLOW_TAB=<tab> flowctl status` from its shell without asking.
+
 ## 2026-12-08 — automation-changes report before every upstream update
 
 What: `inhouse/automation-changes.py <from> <to>` reads every merged upstream pull request's description in the range

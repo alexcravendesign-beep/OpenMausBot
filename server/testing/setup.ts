@@ -31,6 +31,8 @@ delete process.env.PI_CODING_AGENT_DIR;
 for (const name of ["OMB_EVENT_LOG_BATCH_LINES", "OMB_EVENT_LOG_QUEUE_BYTES", "OMB_EVENT_LOG_QUEUE_EVENTS", "OMB_EVENT_LOG_DRAIN_THREADS"]) delete process.env[name];
 // In-house images in any turn (server/inhouse-images.ts) is off for upstream's tests; server/inhouse-images.test.ts turns it on.
 process.env.OMB_IMAGES_PERSON_ONLY = "1";
+// In-house host tools line (server/inhouse-host-tools.ts) is off for upstream's tests; server/inhouse-host-tools.test.ts turns it on.
+process.env.OMB_SURFACE_STRICT = "1";
 // No server in a test downloads the project's announcement cards; its tests hand the store a fake fetch.
 process.env.OMB_DISABLE_ANNOUNCEMENTS = "1";
 // Named explicitly although homedir() already covers it: the device tests delete this directory wholesale.
