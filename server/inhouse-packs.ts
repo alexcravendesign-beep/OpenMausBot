@@ -3,7 +3,7 @@
 // rules every bot gets, and questions for the person setting it up. Installing again updates it, keeping every page
 // and skill the customer changed since.
 import { createHash, randomBytes } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
@@ -235,8 +235,9 @@ export function createPacks(deps: PackDeps) {
     const topicsDir = insidePack(packDir, manifest.topics);
     if (!existsSync(topicsDir)) return;
     const byBot = new Map<string, Array<{ name: string; from: string }>>();
+    const realPack = realpathSync(packDir);
     const give = (bot: string, name: string, from: string) => {
-      if (!BOT_FOLDER.test(bot) || !TOPIC_FILE.test(name) || !isSmallFile(from)) return;
+      if (!BOT_FOLDER.test(bot) || !TOPIC_FILE.test(name) || !isSmallFile(from) || !realpathSync(from).startsWith(realPack + sep)) return;
       byBot.set(bot, [...(byBot.get(bot) ?? []), { name, from }]);
     };
     for (const folder of readdirSync(topicsDir, { withFileTypes: true })) {
