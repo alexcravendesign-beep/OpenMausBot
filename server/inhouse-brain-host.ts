@@ -241,7 +241,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
       enabled: now.enabled, ready: Boolean(dir), cloning: Boolean(clone), error: ready && "error" in ready ? ready.error : null,
       dir: now.dir, remote: now.remote, branch: now.branch, hasToken: Boolean(now.token), syncMinutes: now.syncMinutes, emailDomains: now.emailDomains, recall: now.recall,
       pages: dir ? brainPages(dir).length : 0, rules: block?.paths ?? [], lastSync, lastGoodSync, lastError: lastSync?.state === "pending" ? { at: lastSync.at, detail: lastSync.detail ?? "" } : null,
-      history: dir ? brainHistory(dir, { limit: 20 }) : [],
+      history: dir ? brainHistory(dir, { limit: 21 }) : [],
       promptOff: now.promptOff, alwaysPages: now.alwaysPages, rulesPeopleOnly: now.rulesPeopleOnly,
       block: { bytes: block?.bytes ?? 0, limit: BRAIN_RULES_MAX_BYTES, cut: block?.cut ?? false },
       search: { mode: "keyword" as const, reason: "The brain ranks pages by the words they share with the question (BM25). It has no embedding model, so it never falls back from a semantic search." },
