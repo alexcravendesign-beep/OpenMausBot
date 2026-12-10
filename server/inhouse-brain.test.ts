@@ -154,6 +154,29 @@ describe("the brain's remote", () => {
     expect(readFileSync(join(one, "Lessons/general.md"), "utf8")).toContain("still talking to its remote");
   });
 
+  it("never holds the lock across a wait, so the server's own saves go through while a sync merges", async () => {
+    const bare = join(temp(), "remote.git");
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    const one = brain(), two = join(temp(), "two");
+    await syncBrain(one, { url: bare });
+    await cloneBrain(two, { url: bare });
+    for (let i = 0; i < 5; i += 1) saveBrainPage(one, { path: `Brands/b${i}.md`, content: `# Brand ${i}\n`, author: ALEX });
+    await syncBrain(one, { url: bare });
+    const saved: number[] = [];
+    let n = 0;
+    const saving = setInterval(() => {
+      const started = Date.now();
+      n += 1;
+      saveBrainPage(two, { path: `Company/note-${n}.md`, content: `# Note ${n}\n`, author: ALEX });
+      saved.push(Date.now() - started);
+    }, 1);
+    const result = await syncBrain(two, { url: bare });
+    clearInterval(saving);
+    expect(result.state).toBe("pulled-and-pushed");
+    expect(saved.length).toBeGreaterThan(0);
+    expect(Math.max(...saved)).toBeLessThan(2_000);
+  });
+
   it("never takes a token in the address and sends it only as a header", () => {
     expect(() => checkRemoteUrl("https://x:ghp_abc@github.com/a/b.git")).toThrow(/token field/);
     expect(checkRemoteUrl("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");

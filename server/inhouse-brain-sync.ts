@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { BrainRefusal, gitAsync, withBrainLockAsync } from "./inhouse-brain.ts";
+import { BrainRefusal, git, gitAsync, withBrainLockAsync } from "./inhouse-brain.ts";
 
 export interface BrainRemote {
   url: string;
@@ -70,10 +70,11 @@ async function setBrainRemote(root: string, url: string): Promise<void> {
   if (result.status !== 0) throw new BrainRefusal(`The brain's remote could not be set: ${scrub(result.stderr)}`);
 }
 
+const countNow = (root: string, range: string): number => Number.parseInt(git(root, ["rev-list", "--count", range]).stdout.trim(), 10) || 0;
 const count = async (root: string, range: string): Promise<number> => Number.parseInt((await gitAsync(root, ["rev-list", "--count", range])).stdout.trim(), 10) || 0;
 
 /** Fetch, then fast-forward, rebase this machine's commits on the remote's, or push, so both copies end the same.
- * Only the local merge holds the brain's lock: bots keep saving while the network steps run.
+ * Only the local merge holds the brain's lock, and it never yields while holding it: bots keep saving while the network steps run.
  * A conflict or a dirty working tree leaves every local commit in place and answers "pending". */
 export async function syncBrain(root: string, remote: BrainRemote | null): Promise<BrainSyncResult> {
   if (!remote?.url) return { state: "no-remote" };
@@ -85,17 +86,17 @@ export async function syncBrain(root: string, remote: BrainRemote | null): Promi
   if (fetched.status !== 0 && !/couldn't find remote ref|could not find remote ref/i.test(fetched.stderr)) {
     return { state: "pending", detail: `Could not reach the remote: ${scrub(fetched.stderr || fetched.error?.message, remote.token)}` };
   }
-  const merged = await withBrainLockAsync(root, async (): Promise<BrainSyncResult | { pulled: boolean }> => {
+  const merged = await withBrainLockAsync(root, (): BrainSyncResult | { pulled: boolean } => {
     if (fetched.status !== 0) return { pulled: false };
-    const behind = await count(root, `HEAD..${remoteRef}`), ahead = await count(root, `${remoteRef}..HEAD`);
+    const behind = countNow(root, `HEAD..${remoteRef}`), ahead = countNow(root, `${remoteRef}..HEAD`);
     if (behind && !ahead) {
-      if ((await gitAsync(root, ["merge", "-q", "--ff-only", remoteRef])).status !== 0) return { state: "pending", detail: "The remote's changes could not be applied: a file here has unsaved edits." };
+      if (git(root, ["merge", "-q", "--ff-only", remoteRef]).status !== 0) return { state: "pending", detail: "The remote's changes could not be applied: a file here has unsaved edits." };
       return { pulled: true };
     }
     if (behind && ahead) {
-      if ((await gitAsync(root, ["status", "--porcelain", "--untracked-files=normal"])).stdout.trim()) return { state: "pending", detail: "Both copies changed and this one has unsaved edits; save or remove them first." };
-      if ((await gitAsync(root, ["rebase", "-q", remoteRef])).status !== 0) {
-        await gitAsync(root, ["rebase", "--abort"]);
+      if (git(root, ["status", "--porcelain", "--untracked-files=normal"]).stdout.trim()) return { state: "pending", detail: "Both copies changed and this one has unsaved edits; save or remove them first." };
+      if (git(root, ["rebase", "-q", remoteRef]).status !== 0) {
+        git(root, ["rebase", "--abort"]);
         return { state: "pending", detail: "Both copies changed the same lines. This machine's commits are kept; resolve it in the repository." };
       }
       return { pulled: true };
