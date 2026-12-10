@@ -9,9 +9,9 @@ const SESSION = "bot-1", RESOURCE = browserResource(SESSION);
 function seats(options: { working?: boolean; idleHandoverMs?: number; callWaitMs?: number } = {}) {
   const resources = new TurnResources(), rows: Array<{ threadId: string; name: string }> = [], events: string[] = [];
   const ended = new Set<string>();
-  const state = { working: options.working ?? false, clock: 1_000 };
+  const state = { working: options.working ?? false, busySession: "", clock: 1_000 };
   const seat = createBrowserSeats({
-    resources, claim: (owner, resource) => resources.claim(resource, owner), active: (owner) => !ended.has(owner.generation), working: () => state.working,
+    resources, claim: (owner, resource) => resources.claim(resource, owner), active: (owner) => !ended.has(owner.generation), working: (session) => state.working || session === state.busySession,
     holderOf: (owner) => ({ holder: { name: "Scout", task: `job ${owner.threadId}` } }), language: () => undefined,
     row: (threadId, name) => { rows.push({ threadId, name }); },
     waitStarted: (threadId, resource, position) => { events.push(`started ${threadId} ${resource} ${position}`); },
@@ -53,6 +53,20 @@ describe("one bot's browser between its conversations", () => {
     state.clock += SHARED_CHROME_IDLE_HANDOVER_MS;
     await until(() => resources.owns("chrome:127.0.0.1:9333", B));
     expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBe(sharedChromeBusyText(20));
+    end(A);
+    end(B);
+  });
+
+  it("keeps the shared Chrome with a quiet holder while its own browser is busy, whatever the waiting bot's browser is doing", async () => {
+    const { seat, resources, state, end } = seats({ idleHandoverMs: 60_000 });
+    expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
+    expect(await seat.take(B, "designer-bot", undefined, "127.0.0.1:9333")).toBe(sharedChromeBusyText(20));
+    state.busySession = "video-bot";
+    state.clock += SHARED_CHROME_IDLE_HANDOVER_MS + 1;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(resources.owns("chrome:127.0.0.1:9333", B), "a person or a call in the holder's browser keeps it").toBe(false);
+    state.busySession = "designer-bot";
+    await until(() => resources.owns("chrome:127.0.0.1:9333", B));
     end(A);
     end(B);
   });
