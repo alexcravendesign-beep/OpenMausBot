@@ -149,6 +149,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     const element = frame.current;
     if (!element) return;
     const wheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-brain-legend]")) return;
       event.preventDefault();
       const box = element.getBoundingClientRect();
       zoomAt(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)), { x: event.clientX - box.left, y: event.clientY - box.top });
@@ -270,7 +271,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
           <button type="button" className="ui-icon-button" aria-label={t("brain.zoomOut")} title={t("brain.zoomOut")} onClick={() => zoomAt(0.8)}><Minus size={16} /></button>
           <button type="button" className="ui-icon-button" aria-label={t("brain.fit")} title={t("brain.fit")} onClick={fit}><Maximize2 size={16} /></button>
         </div>
-        <ul aria-label={t("brain.folders")} className={`absolute left-3 right-3 top-12 flex gap-0.5 overflow-x-auto rounded-2xl p-1 sm:left-auto sm:top-3 sm:max-w-[55%] sm:flex-wrap sm:justify-end sm:overflow-visible ${ELEVATED_FLOAT}`}>
+        <ul data-brain-legend aria-label={t("brain.folders")} className={`absolute left-3 right-3 top-12 flex gap-0.5 overflow-x-auto rounded-2xl p-1 sm:left-auto sm:top-3 sm:max-w-[55%] sm:flex-wrap sm:justify-end sm:overflow-visible ${ELEVATED_FLOAT}`}>
           {layout.groups.map((name) => (
             <li key={name || "."} className="shrink-0">
               <button type="button" aria-pressed={group === name} onClick={() => setGroup((current) => (current === name ? null : name))}
