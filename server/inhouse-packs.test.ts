@@ -142,6 +142,14 @@ describe("packs", () => {
     expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("Our own colours.");
   });
 
+  it("leaves out the topic files a pack skips, for every bot", async () => {
+    const { call, dataDir } = setup();
+    const source = pack({ topicsSkip: ["brand.md"] });
+    expect((await call("POST", "/api/packs/install", { source }))!.body.topics.added).toEqual(["video-bot/render-steps.md"]);
+    expect(existsSync(join(dataDir, "memory/video-bot/brand.md"))).toBe(false);
+    expect(existsSync(join(dataDir, "memory/office-bot/brand.md"))).toBe(false);
+  });
+
   it("gives topics for a bot the pack did not import to the workspace's bot with that name", async () => {
     const { call, calls, dataDir } = setup({ importOnly: ["video-bot"] });
     expect((await call("POST", "/api/packs/install", { source: pack() }))!.body.topics.added).toContain("office-bot/brand.md");

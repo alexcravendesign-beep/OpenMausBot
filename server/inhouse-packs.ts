@@ -89,6 +89,8 @@ export const packManifestSchema = z.object({
   skillsSkip: z.array(z.string().min(1).max(100)).max(300).optional(),
   /** Bot folders taken from `topics`; `_shared` topics then go only to these bots. */
   topicsOnly: z.array(z.string().min(1).max(80)).max(100).optional(),
+  /** Topic file names never installed, such as pages that describe only the machine the pack was written on. */
+  topicsSkip: z.array(z.string().min(1).max(120)).max(100).optional(),
   /** Programs the pack needs on the machine, checked at install on macOS and Linux. */
   programs: z.array(programSchema).max(40).optional(),
   /** Environment for the pack's commands, routines and services. `{home}` is the folder holding this pack.json, `{root}` the
@@ -382,8 +384,9 @@ export function createPacks(deps: PackDeps) {
     const byBot = new Map<string, Array<{ name: string; from: string }>>();
     const realPack = realpathSync(packDir);
     const only = manifest.topicsOnly ? new Set(manifest.topicsOnly) : null;
+    const skip = new Set(manifest.topicsSkip ?? []);
     const give = (bot: string, name: string, from: string) => {
-      if (only && !only.has(bot)) return;
+      if ((only && !only.has(bot)) || skip.has(name)) return;
       if (!BOT_FOLDER.test(bot) || !TOPIC_FILE.test(name) || !isSmallFile(from) || !realpathSync(from).startsWith(realPack + sep)) return;
       byBot.set(bot, [...(byBot.get(bot) ?? []), { name, from }]);
     };

@@ -40,6 +40,7 @@ A folder or git repo with a `pack.json` (`format: "openmausbot.pack"`; the schem
 | `questions` | Answered in Brain settings or with `pack answer`; the answers become `Company/setup-<id>.md`. A question with `env` also sets that variable for the pack's commands, routines and services, `default` fills it until answered, and a `secret` answer is kept in `config.json`, never on the page. |
 | `requires` | Packs installed with this one (Settings ticks them too). Their answers and `env` reach this pack's programs. |
 | `skillsOnly`, `skillsSkip`, `topicsOnly` | Lets several packs share one repo: each takes only its own skills and bots' topics. |
+| `topicsSkip` | Topic file names never installed, for pages that describe only the box the pack came from. |
 | `programs` | What the pack's programs need: `commands` on the PATH, `fonts` or `paths` (a macOS app), with `install` commands for `brew`, `apt`, `dnf` or `npm` and the `platforms` it applies to. Install and Settings list each missing one with its command; nothing is installed without the owner. |
 | `env` | Variables for the pack's programs. `{home}` is the folder holding `pack.json`, `{root}` the pack's root, `{data}` the pack's data folder in the app's data folder, `{NAME}` an earlier variable. |
 | `commands`, `setup`, `routines`, `services` | The four places a script can live, below. |
