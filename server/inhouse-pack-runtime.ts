@@ -295,7 +295,7 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec; p
     if (shown.code !== 0) return { state: "stopped", ...(detail ? { detail } : {}) };
     const state = /^\s*state = (.+?)\s*$/m.exec(shown.stdout)?.[1], pid = Number(/^\s*pid = (\d+)/m.exec(shown.stdout)?.[1]) || undefined;
     const exit = Number(/last exit code = (-?\d+)/.exec(shown.stdout)?.[1] ?? 0);
-    const running = state === "running", starting = state?.startsWith("spawn") === true;
+    const running = state === "running", starting = !running && (state?.startsWith("spawn") === true || pid !== undefined);
     return { state: running ? "running" : starting ? "starting" : exit ? "failed" : "stopped", ...(pid ? { pid } : {}), ...(!running && !starting && detail ? { detail } : {}) };
   };
   const loaded = (label: string) => exec("launchctl", ["print", `${domain}/${label}`]).code === 0;
