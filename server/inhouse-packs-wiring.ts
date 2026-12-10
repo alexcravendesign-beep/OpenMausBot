@@ -89,7 +89,7 @@ export function packRuntime(app: { dataDir: string; appUrl: () => string; routin
     return routines;
   };
   return {
-    node: process.execPath, appUrl: app.appUrl, services: detectServiceHost({ home: homedir() }), secrets: app.secrets,
+    node: process.env.APPIMAGE || process.execPath, appUrl: app.appUrl, services: detectServiceHost({ home: homedir() }), secrets: app.secrets,
     putRoutine: (id, routine) => {
       const fields = {
         name: routine.name, prompt: routine.prompt, botId: routine.botId,
