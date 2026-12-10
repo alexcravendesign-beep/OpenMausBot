@@ -1909,6 +1909,7 @@
   "sidebar.teamImportedMany": "Dodane boty: {count} · istniejące boty i czaty zachowane",
   "sidebar.connectionsToFinish": "Połączenia do dokończenia (Aplikacje → Serwery MCP): {count}",
   "sidebar.presetsImported": "Boty z ustawień wstępnych dodane do okna Nowy bot: {count}",
+  "sidebar.nav.brain": "Mózg",
   "sidebar.nav.teamMap": "Mapa zespołu",
   "sidebar.nav.automations": "Automatyzacje",
   "sidebar.nav.connectedApps": "Połączone aplikacje",

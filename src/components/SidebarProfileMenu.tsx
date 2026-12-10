@@ -20,6 +20,7 @@ import {
   QrCode,
   Sparkles,
   FolderTree,
+  Brain,
   Hamburger,
   RefreshCw,
   Rocket,
@@ -45,6 +46,7 @@ import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
 import { railShown, usePlaces } from "@/lib/places";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
+import { useBrainOn } from "@/lib/brain-on";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { api, type Action, type AppSettingsSection } from "@/state/store";
@@ -325,12 +327,14 @@ export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): 
   return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
 }
 
-export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
+export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onBrain, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
   onAutomations: () => void;
   /** set only on a team */
   onTeamMap?: () => void;
+  /** set only where the team brain is on */
+  onBrain?: () => void;
   /** set only where someone with no team may start one */
   onCreateTeam?: () => void;
   /** set once My Cloud's files are ready to open */
@@ -344,6 +348,7 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   return [
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
     ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }] : []),
+    ...(onBrain ? [{ key: "brain", label: t("sidebar.nav.brain"), icon: <Brain size={16} />, active: activeView === "brain", onSelect: onBrain }] : []),
     ...(onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UserPlus size={16} />, onSelect: onCreateTeam }] : []),
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
     ...(onPublishedApps ? [{ key: "published-apps", label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
@@ -689,6 +694,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const besideRail = railShown(usePlaces());
   const sidebarShortcuts = railFootBeside(besideRail, circle);
   const filesReady = useCloudFilesReady();
+  const brainOn = useBrainOn();
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
   const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
@@ -729,6 +735,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
         onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
         // Every place has its bots and departments to see on the map, with or without a team.
         onTeamMap: () => dispatch({ type: "showTeamMap" }),
+        onBrain: brainOn ? () => dispatch({ type: "showBrain" }) : undefined,
         onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team }) : void openExternalLink(createTeam.url) : undefined,
         onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
         onPublishedApps: () => dispatch({ type: "showPublishedApps" }),

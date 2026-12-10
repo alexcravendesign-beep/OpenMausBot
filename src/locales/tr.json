@@ -1450,6 +1450,7 @@
   "sidebar.teamImportedMany": "{count} bot eklendi · mevcut botlar ve sohbetler korundu",
   "sidebar.connectionsToFinish": "Uygulamalar → MCP sunucuları bölümünde tamamlanacak bağlantılar: {count}",
   "sidebar.presetsImported": "Yeni bot bölümüne eklenen ön ayarlı botlar: {count}",
+  "sidebar.nav.brain": "Beyin",
   "sidebar.nav.teamMap": "Ekip haritası",
   "sidebar.nav.automations": "Otomasyonlar",
   "sidebar.nav.connectedApps": "Bağlı uygulamalar",

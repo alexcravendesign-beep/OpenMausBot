@@ -810,6 +810,7 @@
   "sidebar.teamImportedOne": "1 bot ajouté · les bots et discussions existants sont conservés",
   "sidebar.teamImportedMany": "{count} bots ajoutés · les bots et discussions existants sont conservés",
   "sidebar.connectionsToFinish": "Connexions à terminer dans Apps → MCP servers : {count}",
+  "sidebar.nav.brain": "Cerveau",
   "sidebar.nav.teamMap": "Carte de l'équipe",
   "sidebar.nav.automations": "Automatisations",
   "sidebar.nav.connectedApps": "Applications connectées",

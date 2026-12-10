@@ -1609,6 +1609,7 @@
   "common.copyFailed": "کپی ممکن نشد",
   "sidebar.cloudOwner": "Cloud {email}",
   "sidebar.archived.title": "ربات‌های بایگانی‌شده",
+  "sidebar.nav.brain": "مغز",
   "sidebar.nav.teamMap": "نقشه تیم",
   "sidebar.menu.createTeam": "ایجاد تیم",
   "sidebar.invitePeople": "دعوت افراد",

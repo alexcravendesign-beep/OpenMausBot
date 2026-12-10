@@ -2605,6 +2605,7 @@
   "sidebar.teamImportedMany": "{count} bot ditambahkan · bot dan obrolan yang ada tetap tersimpan",
   "sidebar.connectionsToFinish": "Koneksi yang perlu diselesaikan di Aplikasi → Server MCP: {count}",
   "sidebar.presetsImported": "Bot prasetel ditambahkan ke Bot baru: {count}",
+  "sidebar.nav.brain": "Otak",
   "sidebar.nav.teamMap": "Peta tim",
   "sidebar.nav.automations": "Otomatisasi",
   "sidebar.nav.connectedApps": "Aplikasi terhubung",
