@@ -16,6 +16,18 @@ export const browserResource = (session: string) => `browser:${session}`;
  * one bot drives it at a time. A quiet holder keeps it longer than a bot's own browser: a Flow render runs for minutes. */
 export const SHARED_CHROME_IDLE_HANDOVER_MS = 10 * 60_000;
 
+/** One key for every way of writing a server Chrome's DevTools address: a bare port, host:port, or an http(s)/ws(s) URL. */
+export function sharedChromeKey(cdpUrl: string): string {
+  const trimmed = cdpUrl.trim();
+  if (/^\d+$/.test(trimmed)) return `127.0.0.1:${trimmed}`;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`);
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const port = url.port || (url.protocol === "https:" || url.protocol === "wss:" ? "443" : "80");
+    return `${host === "localhost" || host === "::1" || host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+  } catch { return trimmed; }
+}
+
 export const browserBusyText = (waitMs: number) =>
   "Another conversation of this bot is using this browser. This call was NOT performed. This turn gets the browser as soon as it is free: "
   + `to keep waiting, make a browser call again (each waits up to ${Math.round(waitMs / 1000)} seconds). Do not end your turn over this, and carry on with anything that does not need the browser.`;
