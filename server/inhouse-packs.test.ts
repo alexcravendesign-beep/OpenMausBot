@@ -243,6 +243,25 @@ describe("packs", () => {
     expect(brainConfig()?.packTokens).toBeUndefined();
   });
 
+  it("updates a pack with its own saved token when another pack shares the repo", async () => {
+    const repo = gitPack();
+    spawnSync("git", ["checkout", "-q", "-b", "other"], { cwd: repo });
+    const manifest = JSON.parse(readFileSync(join(repo, "pack.json"), "utf8"));
+    writeFileSync(join(repo, "pack.json"), JSON.stringify({ ...manifest, id: "cooling-two", name: "Cooling Two" }));
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "second pack"], { cwd: repo });
+    const source = httpsPack(repo);
+    const { call, brain, brainConfig } = setup();
+    await call("POST", "/api/packs/install", { source, branch: "other", token: "github_pat_two" });
+    await call("POST", "/api/packs/install", { source, branch: "main", token: "github_pat_one" });
+    expect(brainConfig()?.packTokens).toEqual({ "cooling-two": { repo: source, token: "github_pat_two" }, cooling: { repo: source, token: "github_pat_one" } });
+    const asked: string[] = [];
+    const get = brain.packTokens.get;
+    brain.packTokens.get = (id) => { asked.push(id); return get(id); };
+    expect(await call("POST", "/api/packs/cooling/update", {})).toMatchObject({ status: 200 });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((id) => id === "cooling")).toBe(true);
+  });
+
   it("takes no token for a pack reached over SSH or file://, where git would not send it", async () => {
     const { call, brainConfig } = setup();
     await call("POST", "/api/packs/install", { source: `file://${gitPack()}`, token: "github_pat_unused" });
