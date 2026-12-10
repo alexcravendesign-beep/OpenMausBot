@@ -5,6 +5,7 @@ import { boundsOf, groupColor, layoutBrain, linkedTo, pageMatches, withoutFrontm
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
+import { ELEVATED_FLOAT } from "../elevated";
 import { ToolPage, ToolPageHeader, TOOL_PAGE_TITLE } from "../ToolPageShell";
 
 type Load = { kind: "loading" } | { kind: "off" } | { kind: "copying" } | { kind: "failed" } | { kind: "ready"; layout: BrainLayout };
@@ -70,12 +71,31 @@ function Notice({ title, body, action, busy = false, alert = false }: { title: s
   );
 }
 
+const MAP_MOTION = `
+@keyframes brain-flow { to { stroke-dashoffset: -18; } }
+@keyframes brain-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes brain-ripple { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(2.4); } }
+[data-brain-flow] { animation: brain-flow 0.9s linear infinite; }
+[data-brain-node] { transform-box: fill-box; transform-origin: center; animation: brain-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+[data-brain-ripple] { transform-box: fill-box; transform-origin: center; animation: brain-ripple 600ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { [data-brain-flow], [data-brain-node], [data-brain-ripple] { animation: none; } }
+:root[data-reduced-motion="true"] :is([data-brain-flow], [data-brain-node], [data-brain-ripple]) { animation: none; }
+`;
+
+const gradientId = (prefix: string, groups: readonly string[], group: string) => `${prefix}-${Math.max(0, groups.indexOf(group))}`;
+
+function curve(from: { x: number; y: number }, to: { x: number; y: number }): string {
+  const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2, bend = 0.12;
+  return `M${from.x} ${from.y}Q${mx - (to.y - from.y) * bend} ${my + (to.x - from.x) * bend} ${to.x} ${to.y}`;
+}
+
 function BrainMap({ layout }: { layout: BrainLayout }) {
   const frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [group, setGroup] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const drag = useRef<{ x: number; y: number; view: View; moved: boolean } | null>(null);
 
@@ -86,12 +106,20 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     const { out, back } = linkedTo(layout.links, focus);
     return new Set([focus, ...out, ...back]);
   }, [focus, layout.links]);
-  const found = useMemo(() => (query.trim() ? new Set(layout.nodes.filter((node) => pageMatches(node, query)).map((node) => node.path)) : null), [layout.nodes, query]);
+  const found = useMemo(() => {
+    if (query.trim()) return new Set(layout.nodes.filter((node) => pageMatches(node, query)).map((node) => node.path));
+    if (group !== null) return new Set(layout.nodes.filter((node) => node.group === group).map((node) => node.path));
+    return null;
+  }, [layout.nodes, query, group]);
   const busiest = useMemo(() => new Set([...layout.nodes].filter((node) => node.degree >= 3).sort((a, b) => b.degree - a.degree).slice(0, 8).map((node) => node.path)), [layout.nodes]);
+  const centre = useMemo(() => {
+    const box = boundsOf(layout.nodes);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, reach: Math.max(box.width, box.height) / 2 || 1 };
+  }, [layout.nodes]);
 
   const fit = useCallback(() => {
     if (!size.width || !size.height) return;
-    const box = boundsOf(layout.nodes), pad = 48;
+    const box = boundsOf(layout.nodes), pad = 64;
     const scale = clampScale(Math.min((size.width - pad * 2) / box.width, (size.height - pad * 2) / box.height, 2));
     setView({ scale, x: size.width / 2 - (box.x + box.width / 2) * scale, y: size.height / 2 - (box.y + box.height / 2) * scale });
   }, [layout.nodes, size.width, size.height]);
@@ -148,45 +176,114 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     if (start && !start.moved && event.target === event.currentTarget) setSelected(null);
   };
 
-  const showLabel = (path: string) => path === focus || near?.has(path) || found?.has(path) || view.scale >= 1.4 || (!near && !found && busiest.has(path));
+  const showLabel = (path: string) => path === focus || near?.has(path) || (query.trim() !== "" && found?.has(path)) || view.scale >= 1.4 || (!near && !found && busiest.has(path));
   const dimmed = (path: string) => (near ? !near.has(path) : found ? !found.has(path) : false);
+  const line = 1 / view.scale;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <div ref={frame} className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden bg-app">
-        <svg role="img" aria-label={t("brain.mapLabel")} width={size.width} height={size.height} className="block touch-none select-none cursor-grab active:cursor-grabbing"
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,color-mix(in_srgb,var(--color-accent)_14%,transparent),transparent_62%)]" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,color-mix(in_srgb,var(--color-ink)_7%,transparent))]" />
+        <svg role="img" aria-label={t("brain.mapLabel")} width={size.width} height={size.height} className="relative block touch-none select-none cursor-grab active:cursor-grabbing"
           onPointerDown={startPan} onPointerMove={pan} onPointerUp={endPan} onPointerCancel={() => { drag.current = null; }}>
+          <style>{MAP_MOTION}</style>
+          <defs>
+            <pattern id="brain-grid" width={32} height={32} patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
+              <circle cx={1} cy={1} r={0.9} className="fill-ink" fillOpacity={0.14} />
+            </pattern>
+            <filter id="brain-glow" x="-100%" y="-100%" width="300%" height="300%">
+              <feGaussianBlur stdDeviation={3} result="blur" />
+              <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+            {layout.groups.map((name) => {
+              const colour = groupColor(layout.groups, name);
+              return (
+                <g key={name || "."}>
+                  <radialGradient id={gradientId("brain-core", layout.groups, name)} cx="35%" cy="30%" r="75%">
+                    <stop offset="0%" stopColor={groupColor(layout.groups, name, 88)} />
+                    <stop offset="55%" stopColor={colour} />
+                    <stop offset="100%" stopColor={groupColor(layout.groups, name, 34)} />
+                  </radialGradient>
+                  <radialGradient id={gradientId("brain-halo", layout.groups, name)}>
+                    <stop offset="0%" stopColor={colour} stopOpacity={0.55} />
+                    <stop offset="100%" stopColor={colour} stopOpacity={0} />
+                  </radialGradient>
+                </g>
+              );
+            })}
+          </defs>
+          <rect width={size.width} height={size.height} fill="url(#brain-grid)" />
           <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
+            {[0.35, 0.7, 1.05].map((ring) => (
+              <circle key={ring} cx={centre.x} cy={centre.y} r={centre.reach * ring} fill="none" className="stroke-accent" strokeOpacity={0.12} strokeWidth={line} strokeDasharray={`${2 * line} ${6 * line}`} />
+            ))}
             {layout.links.map((link) => {
               const from = byPath.get(link.from)!, to = byPath.get(link.to)!;
               const lit = focus !== null && (link.from === focus || link.to === focus);
-              return <line key={`${link.from}\n${link.to}`} x1={from.x} y1={from.y} x2={to.x} y2={to.y} strokeWidth={(lit ? 1.6 : 0.8) / view.scale}
-                className={lit ? "stroke-accent" : "stroke-ink-tertiary"} strokeOpacity={lit ? 0.9 : dimmed(link.from) && dimmed(link.to) ? 0.08 : 0.3} />;
+              const faded = dimmed(link.from) && dimmed(link.to);
+              const id = `brain-edge-${from.path}-${to.path}`.replace(/[^\w-]/g, "_");
+              const path = curve(from, to);
+              return (
+                <g key={`${link.from}\n${link.to}`} pointerEvents="none">
+                  <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={from.x} y1={from.y} x2={to.x} y2={to.y}>
+                    <stop offset="0%" stopColor={groupColor(layout.groups, from.group)} />
+                    <stop offset="100%" stopColor={groupColor(layout.groups, to.group)} />
+                  </linearGradient>
+                  <path d={path} fill="none" stroke={`url(#${id})`} strokeWidth={(lit ? 1.8 : 0.9) * line} strokeOpacity={lit ? 0.95 : faded ? 0.06 : 0.38}
+                    filter={lit ? "url(#brain-glow)" : undefined} />
+                  {lit && <path data-brain-flow d={path} fill="none" className="stroke-ink" strokeOpacity={0.85} strokeWidth={1.4 * line} strokeLinecap="round" strokeDasharray={`${1.5 * line} ${7.5 * line}`} />}
+                </g>
+              );
             })}
-            {layout.nodes.map((node) => (
-              <g key={node.path} data-brain-page={node.path} className="cursor-pointer" opacity={dimmed(node.path) ? 0.25 : 1}
-                onPointerEnter={() => setHovered(node.path)} onPointerLeave={() => setHovered((current) => (current === node.path ? null : current))}
-                onPointerDown={(event) => event.stopPropagation()} onClick={() => setSelected(node.path)}>
-                {node.path === selected && <circle cx={node.x} cy={node.y} r={node.r + 4 / view.scale} fill="none" className="stroke-accent" strokeWidth={2 / view.scale} />}
-                <circle cx={node.x} cy={node.y} r={node.r} fill={groupColor(layout.groups, node.group)} className={node.always ? "stroke-ink" : "stroke-app"} strokeWidth={(node.always ? 1.5 : 1) / view.scale} />
-                {showLabel(node.path) && <text x={node.x} y={node.y + node.r + 12 / view.scale} textAnchor="middle" fontSize={11 / view.scale}
-                  className={`fill-ink ${node.path === focus ? "font-semibold" : ""}`} paintOrder="stroke" stroke="var(--color-app)" strokeWidth={3 / view.scale}>{node.title}</text>}
-              </g>
-            ))}
+            {layout.nodes.map((node) => {
+              const lit = node.path === focus || node.path === selected;
+              const delay = Math.round(Math.min(1, Math.hypot(node.x - centre.x, node.y - centre.y) / centre.reach) * 240);
+              return (
+                <g key={node.path} data-brain-page={node.path} className="cursor-pointer transition-opacity duration-150 ease-out motion-reduce:transition-none" opacity={dimmed(node.path) ? 0.18 : 1}
+                  onPointerEnter={() => setHovered(node.path)} onPointerLeave={() => setHovered((current) => (current === node.path ? null : current))}
+                  onPointerDown={(event) => event.stopPropagation()} onClick={() => setSelected(node.path)}>
+                  <g data-brain-node style={{ animationDelay: `${delay}ms` }}>
+                    <circle cx={node.x} cy={node.y} r={node.r * (lit ? 3.4 : 2.6)} fill={`url(#${gradientId("brain-halo", layout.groups, node.group)})`} pointerEvents="none" />
+                    {node.always && <circle cx={node.x} cy={node.y} r={node.r + 5 * line} fill="none" stroke={groupColor(layout.groups, node.group)} strokeOpacity={0.7} strokeWidth={line} strokeDasharray={`${3 * line} ${3 * line}`} />}
+                    {node.path === selected && (
+                      <>
+                        <circle key={`ripple-${node.path}`} data-brain-ripple cx={node.x} cy={node.y} r={node.r + 2 * line} fill="none" className="stroke-accent" strokeWidth={1.5 * line} pointerEvents="none" />
+                        <circle cx={node.x} cy={node.y} r={node.r + 9 * line} fill="none" className="stroke-accent" strokeWidth={1.5 * line} filter="url(#brain-glow)" />
+                      </>
+                    )}
+                    <circle cx={node.x} cy={node.y} r={node.r + 4 * line} fill="transparent" />
+                    <circle cx={node.x} cy={node.y} r={node.r} fill={`url(#${gradientId("brain-core", layout.groups, node.group)})`} stroke={groupColor(layout.groups, node.group, 80)} strokeOpacity={0.8} strokeWidth={line}
+                      filter={lit ? "url(#brain-glow)" : undefined} />
+                  </g>
+                  {showLabel(node.path) && <text x={node.x} y={node.y + node.r + 14 * line} textAnchor="middle" fontSize={11 * line}
+                    className={`fill-ink ${node.path === focus ? "font-semibold" : ""}`} paintOrder="stroke" stroke="var(--color-app)" strokeWidth={3.5 * line} strokeLinejoin="round">{node.title}</text>}
+                </g>
+              );
+            })}
           </g>
         </svg>
-        <div className="absolute bottom-3 left-3 flex flex-col gap-1 rounded-xl border border-hairline/40 bg-panel p-1 shadow-sm">
+        <div className={`absolute left-3 top-3 rounded-full px-3 py-1.5 font-mono text-[11px] tracking-wide text-ink-secondary ${ELEVATED_FLOAT}`}>
+          {t("brain.stats", { pages: layout.nodes.length, links: layout.links.length })}
+        </div>
+        <div className={`absolute bottom-3 left-3 flex flex-col gap-1 rounded-full p-1 ${ELEVATED_FLOAT}`}>
           <button type="button" className="ui-icon-button" aria-label={t("brain.zoomIn")} title={t("brain.zoomIn")} onClick={() => zoomAt(1.25)}><Plus size={16} /></button>
           <button type="button" className="ui-icon-button" aria-label={t("brain.zoomOut")} title={t("brain.zoomOut")} onClick={() => zoomAt(0.8)}><Minus size={16} /></button>
           <button type="button" className="ui-icon-button" aria-label={t("brain.fit")} title={t("brain.fit")} onClick={fit}><Maximize2 size={16} /></button>
         </div>
-        <ul aria-label={t("brain.folders")} className="pointer-events-none absolute right-3 top-3 hidden max-w-[45%] flex-wrap justify-end gap-x-3 gap-y-1 text-[12px] text-ink-secondary sm:flex">
-          {layout.groups.map((group) => (
-            <li key={group || "."} className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: groupColor(layout.groups, group) }} />{group || t("brain.topLevel")}</li>
+        <ul aria-label={t("brain.folders")} className={`absolute right-3 top-3 hidden max-w-[55%] flex-wrap justify-end gap-0.5 rounded-2xl p-1 sm:flex ${ELEVATED_FLOAT}`}>
+          {layout.groups.map((name) => (
+            <li key={name || "."}>
+              <button type="button" aria-pressed={group === name} onClick={() => setGroup((current) => (current === name ? null : name))}
+                className="flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-ink-secondary transition-colors duration-120 hover:bg-ink/[0.06] aria-pressed:bg-ink/[0.08] aria-pressed:text-ink motion-reduce:transition-none">
+                <span className="size-2 rounded-full" style={{ background: groupColor(layout.groups, name), boxShadow: `0 0 6px ${groupColor(layout.groups, name)}` }} />
+                {name || t("brain.topLevel")}
+              </button>
+            </li>
           ))}
         </ul>
       </div>
-      <BrainSidePanel layout={layout} selected={selected} onSelect={setSelected} query={query} onQuery={setQuery} found={found} />
+      <BrainSidePanel layout={layout} selected={selected} onSelect={setSelected} query={query} onQuery={setQuery} found={query.trim() ? found : null} />
     </div>
   );
 }
