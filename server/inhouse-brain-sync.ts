@@ -1,7 +1,7 @@
 // In-house: the brain's copy off this machine, a git remote such as a private GitHub repository. A token never goes on
 // argv or into the repository's config: it reaches git as an HTTP header through GIT_CONFIG_* for that one call.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { BrainRefusal, git, gitAsync, withBrainLockAsync } from "./inhouse-brain.ts";
 
@@ -47,6 +47,8 @@ export function remoteEnv(token?: string): NodeJS.ProcessEnv {
   };
 }
 
+const CLONE_TIMEOUT_MS = 180_000, STALE_CLONE_MS = 2 * CLONE_TIMEOUT_MS, STALE_REF_LOCK_MS = 3 * 60_000;
+
 function scrub(text: string | undefined, token?: string): string {
   const flat = (text ?? "").trim().split("\n").slice(-3).join(" ").slice(0, 300);
   return token ? flat.split(token).join("••••") : flat;
@@ -56,12 +58,49 @@ function scrub(text: string | undefined, token?: string): string {
 export async function cloneBrain(root: string, remote: BrainRemote): Promise<void> {
   if (existsSync(root) && readdirSync(root).length) throw new BrainRefusal(`${root} already has files; the brain is only cloned into an empty folder.`);
   const url = checkRemoteUrl(remote.url), branch = checkBranch(remote.branch);
-  mkdirSync(dirname(root), { recursive: true });
-  const result = await gitAsync(dirname(root), ["clone", "-q", "--branch", branch, "--", url, root], { env: remoteEnv(remote.token), timeoutMs: 180_000 });
-  if (result.status === 0) return;
-  const why = scrub(result.stderr || result.error?.message, remote.token);
-  if (/Remote branch \S+ not found in upstream/i.test(why)) return;
-  throw new BrainRefusal(`The brain could not be copied from ${url}: ${why}`);
+  const parent = dirname(root), prefix = `.${basename(root)}.cloning-`;
+  mkdirSync(parent, { recursive: true });
+  for (const name of readdirSync(parent)) {
+    if (!name.startsWith(prefix)) continue;
+    try { if (Date.now() - statSync(join(parent, name)).mtimeMs > STALE_CLONE_MS) rmSync(join(parent, name), { recursive: true, force: true }); } catch { continue; }
+  }
+  const unfinished = join(parent, `${prefix}${process.pid}-${Date.now().toString(36)}`);
+  try {
+    const result = await gitAsync(parent, ["clone", "-q", "--branch", branch, "--", url, unfinished], { env: remoteEnv(remote.token), timeoutMs: CLONE_TIMEOUT_MS });
+    if (result.status !== 0) {
+      const why = scrub(result.stderr || result.error?.message, remote.token);
+      if (/Remote branch \S+ not found in upstream/i.test(why)) return;
+      throw new BrainRefusal(`The brain could not be copied from ${url}: ${why}`);
+    }
+    if (existsSync(root)) {
+      if (readdirSync(root).length) throw new BrainRefusal(`${root} gained files while the brain was being copied; it was left as it is.`);
+      rmSync(root, { recursive: true });
+    }
+    renameSync(unfinished, root);
+  } finally {
+    rmSync(unfinished, { recursive: true, force: true });
+  }
+}
+
+/** git leaves `<ref>.lock` behind when it is killed mid-update, and every later fetch then refuses that ref. */
+function clearStaleRefLocks(root: string): void {
+  const dotGit = join(root, ".git");
+  const visit = (dir: string, locksHere: boolean) => {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      const path = join(dir, name);
+      try {
+        const info = statSync(path);
+        if (info.isDirectory()) visit(path, true);
+        else if (locksHere && name.endsWith(".lock") && Date.now() - info.mtimeMs > STALE_REF_LOCK_MS) rmSync(path, { force: true });
+      } catch { continue; }
+    }
+  };
+  visit(join(dotGit, "refs"), true);
+  for (const name of ["packed-refs.lock", "FETCH_HEAD.lock"]) {
+    try { if (Date.now() - statSync(join(dotGit, name)).mtimeMs > STALE_REF_LOCK_MS) rmSync(join(dotGit, name), { force: true }); } catch { continue; }
+  }
 }
 
 /** Why the remote refused to list its branches with `token`, or null when it answered. */
@@ -91,6 +130,7 @@ export async function syncBrain(root: string, remote: BrainRemote | null): Promi
   const branch = checkBranch(remote.branch);
   const env = remoteEnv(remote.token);
   await setBrainRemote(root, remote.url);
+  clearStaleRefLocks(root);
   const fetched = await gitAsync(root, ["fetch", "-q", "origin", branch], { env, timeoutMs: 120_000 });
   const remoteRef = `refs/remotes/origin/${branch}`;
   if (fetched.status !== 0 && !/couldn't find remote ref|could not find remote ref/i.test(fetched.stderr)) {
