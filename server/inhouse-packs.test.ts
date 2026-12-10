@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BrainConfig } from "./inhouse-brain-config.ts";
 import { createInhouseBrain } from "./inhouse-brain-host.ts";
@@ -16,7 +16,7 @@ import { readSkillLibraryIndex } from "./skill-library.ts";
 
 const dirs: string[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "omb-pack-")); dirs.push(dir); return dir; };
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const gitOut = (root: string, ...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
 const put = (root: string, path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
 const OWNER = { kind: "loopback" } as RequestAuth;
@@ -60,6 +60,15 @@ function gitPack(): string {
   return source;
 }
 
+/** Serves a local pack repo at an https:// address through git's url.insteadOf, which ignores the token header. */
+function httpsPack(source = gitPack(), url = "https://packs.example/cooling.git"): string {
+  const home = temp();
+  writeFileSync(join(home, ".gitconfig"), `[url "file://${source}"]\n\tinsteadOf = ${url}\n`);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", home);
+  return url;
+}
+
 function filesHolding(dir: string, text: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name)).filter((path) => readFileSync(path, "latin1").includes(text));
@@ -92,7 +101,7 @@ function setup() {
     const out = await packs.routes({ req: {}, res: {}, url: new URL(`http://host${path}`), path, method, auth, json: (_r: unknown, status: number, value: unknown) => { answer = { status, body: value }; }, readBody: async () => body } as unknown as RouteContext);
     return out === PASS ? null : answer!;
   };
-  return { dataDir, brain, packs, calls, call, brainDir: () => join(dataDir, "brain"), brainConfig: () => brainConfig };
+  return { dataDir, brain, packs, calls, call, brainDir: () => join(dataDir, "brain"), brainConfig: () => brainConfig, setBrainConfig: (next: BrainConfig) => { brainConfig = next; } };
 }
 
 describe("packs", () => {
@@ -232,6 +241,20 @@ describe("packs", () => {
     expect(await call("PUT", "/api/packs/cooling/token", { token: "x", value: 1 })).toMatchObject({ status: 400 });
     expect(await call("DELETE", "/api/packs/cooling")).toMatchObject({ status: 200 });
     expect(brainConfig()?.packTokens).toBeUndefined();
+  });
+
+  it("sends the brain's token only to a pack on the brain's host", async () => {
+    const source = httpsPack();
+    const { call, setBrainConfig, brainConfig } = setup();
+    await call("POST", "/api/packs/install", { source });
+    setBrainConfig({ ...brainConfig(), remote: "https://github.com/acme/brain.git", token: "github_pat_brainonly" });
+    expect((await call("GET", "/api/packs"))!.body.packs[0]).toMatchObject({ remote: true, hasToken: false, offerBrainToken: false });
+    expect(await call("PUT", "/api/packs/cooling/token", { useBrainToken: true })).toMatchObject({ status: 400, body: { error: expect.stringContaining("only offered to a pack on the brain's own host") } });
+    expect(brainConfig()?.packTokens).toBeUndefined();
+    setBrainConfig({ ...brainConfig(), remote: "https://packs.example/brain.git" });
+    expect((await call("GET", "/api/packs"))!.body.packs[0]).toMatchObject({ offerBrainToken: true });
+    expect(await call("PUT", "/api/packs/cooling/token", { useBrainToken: true })).toEqual({ status: 200, body: { id: "cooling", hasToken: true } });
+    expect(brainConfig()?.packTokens).toEqual({ cooling: { repo: source, token: "github_pat_brainonly" } });
   });
 
   it("offers the brain's token for a pack on the brain's host, takes no token for a folder, and names a refused token", async () => {
