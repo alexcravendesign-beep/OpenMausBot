@@ -94,7 +94,7 @@ export interface PackReport {
   version?: string;
   brain: { added: string[]; updated: string[]; kept: string[] };
   skills: { added: string[]; updated: string[]; kept: string[]; failed: Array<{ name: string; error: string }> };
-  teams: Array<{ path: string; added: boolean; section: string; bots: number }>;
+  teams: Array<{ path: string; added: boolean } & ImportedTeam>;
   topics: { added: string[]; updated: string[]; kept: string[]; noBot: string[] };
   browserProfiles: { added: string[]; assigned: string[]; failed: string[] };
   everyBotRules: "set" | "kept" | "none";
@@ -278,8 +278,10 @@ export function createPacks(deps: PackDeps) {
     const recorded = { ...state.topics };
     const imported = Object.values(state.teams ?? {}).flatMap((team) => team.botIds ?? []);
     const importedIds = new Map(imported.flatMap((bot) => (bot.folder ? [[bot.folder, bot.id] as const] : [])));
+    const importedNow = new Set(report.teams.filter((team) => team.added).flatMap((team) => (team.botIds ?? []).map((bot) => bot.id)));
     for (const [bot, files] of byBot) {
-      const memory = deps.botMemory(bot, importedIds.get(bot));
+      const botId = importedIds.get(bot), newBot = botId !== undefined && importedNow.has(botId);
+      const memory = deps.botMemory(bot, botId);
       if (!memory) { report.topics.noBot.push(bot); continue; }
       let wrote = false;
       for (const { name, from } of files) {
@@ -291,7 +293,7 @@ export function createPacks(deps: PackDeps) {
           if (recorded[key] !== currentSha) { report.topics.kept.push(key); continue; }
           report.topics.updated.push(key);
         } else {
-          if (recorded[key]) { report.topics.kept.push(key); continue; }
+          if (recorded[key] && !newBot) { report.topics.kept.push(key); continue; }
           report.topics.added.push(key);
         }
         writeFileAtomic(target, incoming, { mode: 0o600 });
