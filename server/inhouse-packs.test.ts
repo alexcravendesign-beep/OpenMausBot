@@ -264,6 +264,9 @@ describe("packs", () => {
     expect(await call("DELETE", "/api/packs/cooling-two")).toMatchObject({ status: 200 });
     expect(await call("POST", "/api/packs/install", { source, branch: "other" })).toMatchObject({ status: 201 });
     expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_one" });
+    expect(await call("DELETE", "/api/packs/cooling-two")).toMatchObject({ status: 200 });
+    expect(await call("POST", "/api/packs/install", { source, branch: "other", token: " " })).toMatchObject({ status: 201 });
+    expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_one" });
     expect(await call("PUT", "/api/packs/cooling-two/token", { token: "github_pat_own" })).toMatchObject({ status: 200 });
     expect(await call("POST", "/api/packs/install", { source, branch: "other" })).toMatchObject({ status: 201 });
     expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_own" });

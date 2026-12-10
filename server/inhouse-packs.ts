@@ -355,8 +355,9 @@ export function createPacks(deps: PackDeps) {
   const install = async (input: { source: string; branch?: string; token?: string; id?: string }): Promise<PackReport> => {
     const source = input.source.trim();
     const branch = input.branch ? checkBranch(input.branch) : undefined;
-    const saved = input.token ? undefined : input.id ? tokenFor(input.id, source) : savedTokenFor(source);
-    const staged = await stage(source, branch, input.token ?? saved, saved !== undefined);
+    const given = input.token?.trim() || undefined;
+    const saved = given ? undefined : input.id ? tokenFor(input.id, source) : savedTokenFor(source);
+    const staged = await stage(source, branch, given ?? saved, saved !== undefined);
     let manifest: PackManifest;
     try {
       manifest = readPackManifest(staged);
@@ -369,7 +370,8 @@ export function createPacks(deps: PackDeps) {
     renameSync(staged, packDir);
     const previous = readState(manifest.id);
     const borrowed = !input.id && saved !== undefined && tokenFor(manifest.id, source) === undefined;
-    if (takesToken(source) && (input.token || borrowed)) deps.tokens.set(manifest.id, { repo: source, token: (input.token ?? saved)! });
+    const keep = given ?? (borrowed ? saved : undefined);
+    if (keep && takesToken(source)) deps.tokens.set(manifest.id, { repo: source, token: keep });
     else if (deps.tokens.get(manifest.id) && deps.tokens.get(manifest.id)!.repo !== source) deps.tokens.set(manifest.id, null);
     const state: PackState = {
       brainFiles: {}, skills: {}, ...previous,
