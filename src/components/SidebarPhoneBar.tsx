@@ -1,5 +1,6 @@
-import { FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
+import { Brain, FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
 
+import { useBrainOn } from "@/lib/brain-on";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
 import { useFeature } from "@/lib/use-feature";
@@ -18,6 +19,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
   const automationsNeedYou = useAutomationsNeedYou();
   const filesReady = useCloudFilesReady();
   const skillBurger = useFeature("skillBurger");
+  const brainOn = useBrainOn();
   const items: SidebarMenuItem[] = [
     {
       key: "automations",
@@ -34,6 +36,13 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       active: activeView === "team-map",
       onSelect: () => dispatch({ type: "showTeamMap" }),
     },
+    ...(brainOn ? [{
+      key: "brain",
+      label: t("sidebar.nav.brain"),
+      icon: <Brain size={18} />,
+      active: activeView === "brain",
+      onSelect: () => dispatch({ type: "showBrain" }),
+    }] : []),
     ...(filesReady ? [{
       key: "files",
       label: t("sidebar.nav.files"),
