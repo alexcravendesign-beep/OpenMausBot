@@ -691,6 +691,16 @@ export function createPacks(deps: PackDeps) {
   });
   const programsOf = (manifest: PackManifest) => checkPrograms(manifest.programs ?? [], deps.runtime ? { ...(deps.runtime.platform !== undefined ? { platform: deps.runtime.platform } : {}), ...(deps.runtime.path !== undefined ? { path: deps.runtime.path } : {}) } : {});
 
+  const commandClash = (manifests: readonly PackManifest[]): string | null => {
+    for (const manifest of manifests) for (const command of manifest.commands ?? []) {
+      const chosen = manifests.find((other) => other !== manifest && other.commands?.some((own) => own.name === command.name));
+      if (chosen) return `${manifest.name} and ${chosen.name} both bring the command ${command.name}. Install one of them.`;
+      const owner = installedIds().find((other) => !manifests.some((own) => own.id === other) && readState(other)?.commands?.includes(command.name));
+      if (owner) return `${manifest.name} brings the command ${command.name}, which the ${owner} pack already has. Remove that pack first or rename the command.`;
+    }
+    return null;
+  };
+
   const installStaged = async (staged: string, input: { source: string; branch?: string; given?: string; saved?: string; id?: string; pack?: string }): Promise<PackReport> => {
     const { source, branch } = input;
     const folder = input.pack ? packPath(input.pack) : undefined;
@@ -699,10 +709,8 @@ export function createPacks(deps: PackDeps) {
       manifest = readPackManifest(staged, folder || undefined);
       const missing = (manifest.requires ?? []).filter((need) => !readState(need));
       if (missing.length) throw new BrainRefusal(`${manifest.name} needs the ${missing.join(", ")} pack${missing.length > 1 ? "s" : ""}. Install ${missing.length > 1 ? "them" : "it"} first.`);
-      for (const command of manifest.commands ?? []) {
-        const owner = installedIds().find((other) => other !== manifest.id && readState(other)?.commands?.includes(command.name));
-        if (owner) throw new BrainRefusal(`${manifest.name} brings the command ${command.name}, which the ${owner} pack already has. Remove that pack first or rename the command.`);
-      }
+      const clash = commandClash([manifest]);
+      if (clash) throw new BrainRefusal(clash);
       if (usesRuntime(manifest)) runtime();
       prunePack(staged, manifest, folder ?? "");
     } catch (error) {
@@ -809,6 +817,8 @@ export function createPacks(deps: PackDeps) {
         ordered.push(entry);
       };
       for (const entry of chosen) visit(entry, 0);
+      const clash = commandClash(chosen.map((entry) => entry.manifest));
+      if (clash) throw new BrainRefusal(clash);
       const reports: PackReport[] = [];
       for (const entry of ordered) {
         const copy = join(packsDir, `.incoming-${randomBytes(6).toString("hex")}`);

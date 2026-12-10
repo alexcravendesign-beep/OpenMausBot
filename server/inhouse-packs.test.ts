@@ -397,6 +397,17 @@ describe("packs", () => {
     expect(spawnSync(join(dataDir, "packs/.bin/build"), { encoding: "utf8" }).stdout.trim()).toBe("first");
   });
 
+  it("installs none of the chosen packs when two of them bring the same command", async () => {
+    const { call } = setup();
+    const source = temp();
+    for (const id of ["first", "second"]) {
+      put(source, `packs/${id}/pack.json`, JSON.stringify({ format: PACK_FORMAT, id, name: id, commands: [{ name: "build", path: `packs/${id}/bin/build`, description: "Build" }] }));
+      put(source, `packs/${id}/bin/build`, `#!/bin/sh\necho ${id}\n`);
+    }
+    await expect(call("POST", "/api/packs/install", { source, packs: ["packs/first", "packs/second"] })).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("both bring the command build") } });
+    expect((await call("GET", "/api/packs"))!.body.packs).toEqual([]);
+  });
+
   it("keeps a shared script a nested pack's service runs from the top of the repo", async () => {
     const { call, dataDir } = setup();
     const source = temp();
