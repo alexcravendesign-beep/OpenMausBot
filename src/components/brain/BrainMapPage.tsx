@@ -87,7 +87,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     return new Set([focus, ...out, ...back]);
   }, [focus, layout.links]);
   const found = useMemo(() => (query.trim() ? new Set(layout.nodes.filter((node) => pageMatches(node, query)).map((node) => node.path)) : null), [layout.nodes, query]);
-  const busiest = useMemo(() => new Set([...layout.nodes].sort((a, b) => b.degree - a.degree).slice(0, 12).map((node) => node.path)), [layout.nodes]);
+  const busiest = useMemo(() => new Set([...layout.nodes].filter((node) => node.degree >= 3).sort((a, b) => b.degree - a.degree).slice(0, 8).map((node) => node.path)), [layout.nodes]);
 
   const fit = useCallback(() => {
     if (!size.width || !size.height) return;
@@ -148,7 +148,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     if (start && !start.moved && event.target === event.currentTarget) setSelected(null);
   };
 
-  const showLabel = (path: string) => path === focus || near?.has(path) || found?.has(path) || view.scale >= 1.6 || (!near && !found && busiest.has(path));
+  const showLabel = (path: string) => path === focus || near?.has(path) || found?.has(path) || view.scale >= 1.4 || (!near && !found && busiest.has(path));
   const dimmed = (path: string) => (near ? !near.has(path) : found ? !found.has(path) : false);
 
   return (

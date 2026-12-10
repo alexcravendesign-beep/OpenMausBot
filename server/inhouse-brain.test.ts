@@ -98,15 +98,16 @@ describe("the brain", () => {
 
   it("maps the pages and the wikilinks and Markdown links between them", () => {
     const root = brain();
-    saveBrainPage(root, { path: "Company/about.md", content: "# About\n\nSee [[fridgesmart]], [[Rules/hard-rules|the rules]], [blogs](../Lessons/blogs.md) and [[nowhere]].\n", author: ALEX });
+    saveBrainPage(root, { path: "Company/about.md", content: "# About\n\nSee [[fridgesmart]], [[Rules/hard-rules|the rules]], [blogs](../Lessons/blogs.md) and [[nowhere]].\nThe map is `MAP.md`; NotLessons/blogs.md is no page.\n", author: ALEX });
     const graph = brainGraph(root);
     expect(graph.pages.map((page) => page.path)).toContain("Company/about.md");
     expect(graph.links).toEqual(expect.arrayContaining([
       { from: "Company/about.md", to: "Brands/fridgesmart.md" },
       { from: "Company/about.md", to: "Rules/hard-rules.md" },
       { from: "Company/about.md", to: "Lessons/blogs.md" },
+      { from: "Company/about.md", to: "MAP.md" },
     ]));
-    expect(graph.links.filter((link) => link.from === "Company/about.md")).toHaveLength(3);
+    expect(graph.links.filter((link) => link.from === "Company/about.md")).toHaveLength(4);
   });
 
   it("recalls only pages that match two or more of the message's words", () => {

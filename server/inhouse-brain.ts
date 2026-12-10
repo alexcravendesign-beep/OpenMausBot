@@ -214,6 +214,7 @@ export interface BrainGraph {
 }
 
 const PAGE_LINK = /\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g;
+const PAGE_MENTION = /(?<![\p{L}\p{N}_./-])([\p{L}\p{N}_][\p{L}\p{N}_ .\/-]*?\.md)\b/gu;
 
 /** Obsidian resolves a [[wikilink]] by path, or by file name when that name is unique. */
 export function brainGraph(root: string): BrainGraph {
@@ -239,6 +240,10 @@ export function brainGraph(root: string): BrainGraph {
   for (const page of pages) {
     for (const match of page.text.matchAll(PAGE_LINK)) {
       const to = resolve(page.path, match[1], match[2]);
+      if (to && to !== page.path) links.set(`${page.path}\n${to}`, { from: page.path, to });
+    }
+    for (const match of page.text.matchAll(PAGE_MENTION)) {
+      const to = byPath.get(match[1]!.toLowerCase());
       if (to && to !== page.path) links.set(`${page.path}\n${to}`, { from: page.path, to });
     }
   }
