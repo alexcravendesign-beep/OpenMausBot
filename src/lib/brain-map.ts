@@ -18,6 +18,16 @@ export function groupColor(groups: readonly string[], group: string, lightness =
   return index < 0 ? "var(--color-ink-tertiary)" : `hsl(${Math.round((index * 137.508 + 190) % 360)} 88% ${lightness}%)`;
 }
 
+const LAYOUT_PAIR_BUDGET = 12_000_000, LAYOUT_MIN_ROUNDS = 20;
+
+/** How many rounds the layout runs and how many other pages push each page per round: every pair while that fits the budget, a rotating sample past it. */
+export function layoutWork(n: number): { rounds: number; others: number } {
+  const wanted = n > 400 ? 90 : n > 150 ? 160 : 260, pairs = (n * (n - 1)) / 2;
+  if (n < 2) return { rounds: wanted, others: Math.max(n - 1, 0) };
+  if (pairs * LAYOUT_MIN_ROUNDS <= LAYOUT_PAIR_BUDGET) return { rounds: Math.min(wanted, Math.floor(LAYOUT_PAIR_BUDGET / pairs)), others: n - 1 };
+  return { rounds: LAYOUT_MIN_ROUNDS, others: Math.max(8, Math.min(n - 1, Math.floor(LAYOUT_PAIR_BUDGET / (LAYOUT_MIN_ROUNDS * n)))) };
+}
+
 export function layoutBrain(graph: BrainGraphData, size = 1000): BrainLayout {
   const pages = [...graph.pages].sort((a, b) => a.path.localeCompare(b.path));
   const index = new Map(pages.map((page, at) => [page.path, at]));
@@ -39,14 +49,25 @@ export function layoutBrain(graph: BrainGraphData, size = 1000): BrainLayout {
     y[at] = home.y + Math.sin(seat * 2.39996) * 14 * Math.sqrt(seat + 1);
   });
   const n = pages.length, k = (size / Math.sqrt(Math.max(n, 1))) * 0.5;
-  const rounds = n > 400 ? 90 : n > 150 ? 160 : 260;
+  const { rounds, others } = layoutWork(n);
   const dx = new Float64Array(n), dy = new Float64Array(n);
   for (let round = 0; round < rounds; round++) {
     dx.fill(0); dy.fill(0);
-    for (let a = 0; a < n; a++) {
-      for (let b = a + 1; b < n; b++) {
-        const ex = x[a]! - x[b]!, ey = y[a]! - y[b]!, d = Math.max(Math.hypot(ex, ey), 0.5), push = (k * k) / d / d;
-        dx[a]! += ex * push; dy[a]! += ey * push; dx[b]! -= ex * push; dy[b]! -= ey * push;
+    if (others === n - 1) {
+      for (let a = 0; a < n; a++) {
+        for (let b = a + 1; b < n; b++) {
+          const ex = x[a]! - x[b]!, ey = y[a]! - y[b]!, d = Math.max(Math.hypot(ex, ey), 0.5), push = (k * k) / d / d;
+          dx[a]! += ex * push; dy[a]! += ey * push; dx[b]! -= ex * push; dy[b]! -= ey * push;
+        }
+      }
+    } else {
+      const step = Math.floor((n - 1) / others), scale = (n - 1) / others;
+      for (let a = 0; a < n; a++) {
+        for (let j = 0; j < others; j++) {
+          const b = (a + 1 + ((j * step + round) % (n - 1))) % n;
+          const ex = x[a]! - x[b]!, ey = y[a]! - y[b]!, d = Math.max(Math.hypot(ex, ey), 0.5), push = (scale * k * k) / d / d;
+          dx[a]! += ex * push; dy[a]! += ey * push;
+        }
       }
     }
     for (const link of links) {
