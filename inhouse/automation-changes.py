@@ -19,6 +19,7 @@ Read sections 1 to 3 before every update. The report is also written to inhouse/
 import json, os, re, subprocess, sys
 
 REPO_OWNER, REPO_NAME = "milind-soni", "OpenMausBot"
+BRANCH = os.environ.get("INHOUSE_BRANCH", "inhouse")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 AUTOMATION = re.compile(
@@ -48,7 +49,7 @@ def git(*args):
 
 
 def default_range():
-    base = git("merge-base", "inhouse", "upstream/main")
+    base = git("merge-base", BRANCH, "upstream/main")
     return git("describe", "--tags", "--abbrev=0", "--match", "v*", base), \
         git("describe", "--tags", "--match", "v*", "upstream/main")
 
@@ -142,7 +143,7 @@ def changed_limits(frm, to):
 
 
 def patched_files(frm, to):
-    ours = set(git("diff", "--name-only", f"{git('merge-base', 'inhouse', 'upstream/main')}..inhouse").splitlines())
+    ours = set(git("diff", "--name-only", f"{git('merge-base', BRANCH, 'upstream/main')}..{BRANCH}").splitlines())
     ours = {f for f in ours if not f.startswith("inhouse/")}
     theirs = set(git("diff", "--name-only", f"{frm}..{to}").splitlines())
     return sorted(ours & theirs)
