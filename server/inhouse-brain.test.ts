@@ -96,9 +96,9 @@ describe("the brain", () => {
     expect(brainHistory(root, { limit: 1 })[0]!.sha).toBe(change.sha);
   });
 
-  it("maps the pages and the wikilinks and Markdown links between them", () => {
+  it("maps the pages and the wikilinks and Markdown links between them, and no web address or missing file", () => {
     const root = brain();
-    saveBrainPage(root, { path: "Company/about.md", content: "# About\n\nSee [[fridgesmart]], [[Rules/hard-rules|the rules]], [blogs](../Lessons/blogs.md) and [[nowhere]].\nThe map is `MAP.md`; NotLessons/blogs.md is no page.\n", author: ALEX });
+    saveBrainPage(root, { path: "Company/about.md", content: "# About\n\nSee [[fridgesmart]], [[Rules/hard-rules|the rules]], [blogs](../Lessons/blogs.md) and [[nowhere]].\nNot pages: [a site](https://example.com/general.md), [elsewhere](old/general.md).\nThe map is `MAP.md`; NotLessons/blogs.md is no page.\n", author: ALEX });
     const graph = brainGraph(root);
     expect(graph.pages.map((page) => page.path)).toContain("Company/about.md");
     expect(graph.links).toEqual(expect.arrayContaining([

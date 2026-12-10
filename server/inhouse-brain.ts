@@ -231,8 +231,8 @@ export function brainGraph(root: string): BrainGraph {
     const lower = raw.toLowerCase().replace(/^\.\//, "");
     const asPage = lower.endsWith(".md") ? lower : `${lower}.md`;
     if (file) {
-      const near = byPath.get(posix.normalize(posix.join(posix.dirname(from.toLowerCase()), lower)));
-      if (near) return near;
+      if (/^[a-z][a-z0-9+.-]*:/.test(lower)) return null;
+      return byPath.get(posix.normalize(posix.join(posix.dirname(from.toLowerCase()), lower))) ?? byPath.get(posix.normalize(lower).replace(/^\/+/, "")) ?? null;
     }
     return byPath.get(posix.normalize(asPage).replace(/^\/+/, "")) ?? byName.get(posix.basename(asPage, ".md")) ?? null;
   };
