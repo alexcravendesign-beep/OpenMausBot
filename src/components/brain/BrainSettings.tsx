@@ -169,7 +169,7 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
 
           <SettingsGroup label={t("brain.settings.history")} block="history">
             <SettingsRows>
-              {status.history.length ? status.history.map((commit, index) => (
+              {status.history.length ? status.history.slice(0, 20).map((commit, index) => (
                 <SettingRow key={commit.sha} title={commit.subject} subtitle={`${commit.author} · ${when(commit.date)}`}>
                   {index < status.history.length - 1 && (
                     <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} data-brain-restore={commit.sha} onClick={() => setConfirm({ kind: "restore", commit })}>{t("brain.settings.restore")}</button>
