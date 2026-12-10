@@ -84,10 +84,15 @@ export async function cloneBrain(root: string, remote: BrainRemote): Promise<voi
 
 /** For a `root` the OS will not remove, such as a mount point: `.git` arrives last, in one rename, so a copy cut short is never taken for the brain. */
 function copyCloneInto(clone: string, root: string): void {
-  for (const name of readdirSync(clone)) if (name !== ".git") cpSync(join(clone, name), join(root, name), { recursive: true, verbatimSymlinks: true });
-  const incoming = join(root, `.git.incoming-${process.pid}`);
-  cpSync(join(clone, ".git"), incoming, { recursive: true, verbatimSymlinks: true });
-  renameSync(incoming, join(root, ".git"));
+  try {
+    for (const name of readdirSync(clone)) if (name !== ".git") cpSync(join(clone, name), join(root, name), { recursive: true, verbatimSymlinks: true });
+    const incoming = join(root, `.git.incoming-${process.pid}`);
+    cpSync(join(clone, ".git"), incoming, { recursive: true, verbatimSymlinks: true });
+    renameSync(incoming, join(root, ".git"));
+  } catch (error) {
+    for (const name of readdirSync(root)) rmSync(join(root, name), { recursive: true, force: true });
+    throw new BrainRefusal(`The brain could not be copied into ${root}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** git leaves `<ref>.lock` behind when it is killed mid-update, and every later fetch then refuses that ref. */
