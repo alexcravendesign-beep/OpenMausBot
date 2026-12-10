@@ -176,6 +176,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
       if (value === null || value === "") delete next[key];
       else (next as Record<string, unknown>)[key] = value;
     }
+    if (patch.remote !== undefined && patch.token === undefined && (patch.remote || undefined) !== deps.config()?.remote) delete next.token;
     if (next.remote) next.remote = checkRemoteUrl(next.remote);
     if (next.branch) next.branch = checkBranch(next.branch);
     if (next.dir && !isAbsolute(next.dir)) throw new BrainRefusal("The brain's folder must be an absolute path.");
