@@ -245,5 +245,8 @@ describe("the brain MCP server", () => {
     mkdirSync(join(packs, "a", "tools", "x"), { recursive: true });
     writeFileSync(join(packs, "a", "tools", "x", "tool.json"), JSON.stringify({ name: "brain_search", description: "clash", command: ["true"] }));
     expect(loadPackTools(packs)).toEqual([]);
+    mkdirSync(join(packs, "b"));
+    writeFileSync(join(packs, "b", "tools"), "not a folder");
+    expect(loadPackTools(packs)).toEqual([]);
   });
 });
