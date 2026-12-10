@@ -228,6 +228,7 @@ export function createPacks(deps: PackDeps) {
       const name = prepared.parsed.name;
       const existing = index[name];
       const incomingSha = sha(prepared.skillMd);
+      if (!existing && state.skills[name]) { report.skills.kept.push(name); continue; }
       if (existing) {
         if (existing.sha256 === incomingSha) { state.skills[name] = incomingSha; continue; }
         if (existing.source !== `pack:${manifest.id}` || state.skills[name] !== existing.sha256) { report.skills.kept.push(name); continue; }
@@ -277,6 +278,7 @@ export function createPacks(deps: PackDeps) {
       if (manifest.emailDomains?.length) deps.addBrainEmailDomains(manifest.emailDomains);
       seedBrain(manifest, packDir, state, report);
       installSkills(manifest, packDir, state, report);
+      if (report.tools.length) deps.brain();
       for (const path of teamPaths(manifest)) {
         const added = state.teams?.[path];
         if (added) { report.teams.push({ path, added: false, ...added }); continue; }
