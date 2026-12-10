@@ -9,7 +9,7 @@ import { createInhouseBrain } from "./inhouse-brain-host.ts";
 import { parsePackageDocument } from "../shared/package-format.ts";
 import { writeShareFolder } from "../shared/share-folder.ts";
 import { isAccessRefusal } from "./inhouse-brain-sync.ts";
-import { createPacks, PACK_FORMAT } from "./inhouse-packs.ts";
+import { botFolderName, createPacks, PACK_FORMAT } from "./inhouse-packs.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteContext } from "./routes/pass.ts";
 import { readSkillLibraryIndex } from "./skill-library.ts";
@@ -78,7 +78,7 @@ function setup() {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
+  const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
     brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains), tokens: brain.packTokens,
@@ -86,9 +86,9 @@ function setup() {
       calls.teams += 1;
       if (folder.kind !== "package") throw new Error("not a package");
       calls.imported.push(`${folder.scope}:${folder.document.package.agents.map((agent) => agent.name).join(",")}`);
-      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length, botIds: folder.document.package.agents.map((agent) => ({ id: `id-${agent.key}`, name: agent.name })) };
+      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length, botIds: folder.document.package.agents.map((agent) => ({ id: `id-${agent.key}`, name: agent.name, folder: botFolderName(agent.name) })) };
     },
-    botMemory: (folder) => (["video-bot", "office-bot"].includes(folder)
+    botMemory: (folder, botId) => (calls.memoryFor.push(`${folder}:${botId ?? "by name"}`), ["video-bot", "office-bot"].includes(folder)
       ? { dir: (mkdirSync(join(dataDir, "memory", folder), { recursive: true }), join(dataDir, "memory", folder)), written: () => { calls.written.push(folder); } }
       : null),
     addBrowserProfiles: (profiles) => { calls.profiles.push(...profiles); return profiles.map((profile) => profile.id); },
@@ -112,6 +112,7 @@ describe("packs", () => {
       added: ["video-bot/render-steps.md", "video-bot/brand.md", "office-bot/brand.md"], updated: [], kept: [], noBot: ["nobody"],
     });
     expect(calls.written).toEqual(["video-bot", "office-bot"]);
+    expect(calls.memoryFor, "topics go to the bots this pack imported, not the first bot with the name").toEqual(["video-bot:id-video", "office-bot:id-office"]);
     expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("White and blue.");
     writeFileSync(join(dataDir, "memory/office-bot/brand.md"), "# Brand\n\nOur own colours.\n");
     put(source, "topics/_shared/brand.md", "# Brand\n\nWhite, blue and grey.\n");
@@ -173,7 +174,7 @@ describe("packs", () => {
   it("lists the bots a pack created by id, and removes the pack but keeps its bots and pages", async () => {
     const { call, brainDir, dataDir } = setup();
     await call("POST", "/api/packs/install", { source: pack() });
-    expect((await call("GET", "/api/packs"))!.body.packs[0].teams[0].botIds).toEqual([{ id: "id-video", name: "Video Bot" }, { id: "id-office", name: "Office Bot" }]);
+    expect((await call("GET", "/api/packs"))!.body.packs[0].teams[0].botIds).toEqual([{ id: "id-video", name: "Video Bot", folder: "video-bot" }, { id: "id-office", name: "Office Bot", folder: "office-bot" }]);
     expect(await call("DELETE", "/api/packs/cooling")).toEqual({ status: 200, body: { removed: "cooling" } });
     expect((await call("GET", "/api/packs"))!.body.packs).toEqual([]);
     expect(existsSync(join(dataDir, "packs", "cooling"))).toBe(false);

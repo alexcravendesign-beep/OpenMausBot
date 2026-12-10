@@ -72,7 +72,8 @@ export const packManifestSchema = z.object({
 export type PackManifest = z.output<typeof packManifestSchema>;
 
 /** The bots a pack's team import created, with their ids. */
-export interface ImportedTeam { section: string; bots: number; botIds?: Array<{ id: string; name: string }> }
+/** `folder`: the `botFolderName` of the bot's name in the pack, which names its topics folder even when the import renamed it. */
+export interface ImportedTeam { section: string; bots: number; botIds?: Array<{ id: string; name: string; folder?: string }> }
 
 interface PackState {
   id: string;
@@ -107,8 +108,8 @@ export interface PackDeps {
   brain(): Promise<string>;
   addBrainEmailDomains(domains: readonly string[]): void;
   importTeam(folder: ShareFolder): Promise<ImportedTeam>;
-  /** The memory folder of the bot whose `botFolderName` is `folder`, and what to call once its topics are written; null when there is no such bot. */
-  botMemory(folder: string): { dir: string; written(): void } | null;
+  /** The memory folder of bot `botId`, or without one of the bot whose `botFolderName` is `folder`, and what to call once its topics are written; null when there is no such bot. */
+  botMemory(folder: string, botId?: string): { dir: string; written(): void } | null;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
   assignBrowserProfile(botName: string, profileId: string): string | null;
   everyBotRules(): string;
@@ -275,8 +276,10 @@ export function createPacks(deps: PackDeps) {
       for (const [file, bots] of Object.entries(holders.data)) for (const bot of bots) give(bot, file, join(sharedDir, file));
     }
     const recorded = { ...state.topics };
+    const imported = Object.values(state.teams ?? {}).flatMap((team) => team.botIds ?? []);
+    const importedIds = new Map(imported.flatMap((bot) => (bot.folder ? [[bot.folder, bot.id] as const] : [])));
     for (const [bot, files] of byBot) {
-      const memory = deps.botMemory(bot);
+      const memory = importedIds.size ? (importedIds.has(bot) ? deps.botMemory(bot, importedIds.get(bot)) : null) : deps.botMemory(bot);
       if (!memory) { report.topics.noBot.push(bot); continue; }
       let wrote = false;
       for (const { name, from } of files) {
