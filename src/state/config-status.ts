@@ -24,6 +24,9 @@ export interface OpenAiCompatCustomHeadersSummary {
 
 /** GET /api/config — configured flags only; secrets are never echoed. */
 export interface ConfigStatus {
+  /** In-house: the pages pinned beside the chat, shared by every browser; null when none was ever saved here, absent from
+   * a server that doesn't keep them (src/lib/web-panel-preferences.ts). */
+  webPanels?: unknown[] | null;
   /** The privacy switches in force on this server; absent from older servers, where both are on. */
   privacy?: import("../../shared/privacy").PrivacyStatus;
   /** The workspace's banner picture (GET /api/workspace/banner), by a version that changes with it; null without one. */

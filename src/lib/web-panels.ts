@@ -1,6 +1,6 @@
 // Pinned web panels: a few pages (a local dashboard, a CI page) the person
-// keeps one click away in the sidebar. Renderer-only data — no bot sees it,
-// no server stores it. Only plain http(s) pages without credentials are
+// keeps one click away in the sidebar. No bot sees it; the server keeps the
+// list in its config so every browser shows the same pages (in-house). Only plain http(s) pages without credentials are
 // accepted, because the URL is framed in the app and handed to the browser.
 // A panel can instead point at a page a bot made in a chat (show_html): it is
 // shown the way the chat shows it, from the server, never from a URL.

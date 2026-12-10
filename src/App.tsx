@@ -104,6 +104,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
 import { replaceUrl } from "@/lib/replace-url";
 import { api } from "@/state/api";
+import { useSharedWebPanels } from "@/lib/web-panel-preferences";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const store = useStoreRef();
@@ -140,6 +141,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     notice: s.notice,
   }), sameFields);
   useTeamChats(config);
+  useSharedWebPanels(config?.webPanels);
   const needsYou = needsYouVersion(bots, groups, notifications);
   useTeamPeopleLoader(config, needsYou);
   useInboxLoader(`${inboxVersion(bots) ?? ""}|${needsYou}`);
