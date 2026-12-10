@@ -279,7 +279,7 @@ export function createPacks(deps: PackDeps) {
     const imported = Object.values(state.teams ?? {}).flatMap((team) => team.botIds ?? []);
     const importedIds = new Map(imported.flatMap((bot) => (bot.folder ? [[bot.folder, bot.id] as const] : [])));
     for (const [bot, files] of byBot) {
-      const memory = importedIds.size ? (importedIds.has(bot) ? deps.botMemory(bot, importedIds.get(bot)) : null) : deps.botMemory(bot);
+      const memory = deps.botMemory(bot, importedIds.get(bot));
       if (!memory) { report.topics.noBot.push(bot); continue; }
       let wrote = false;
       for (const { name, from } of files) {

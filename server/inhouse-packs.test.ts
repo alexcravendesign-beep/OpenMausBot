@@ -74,7 +74,7 @@ function filesHolding(dir: string, text: string): string[] {
     .map((entry) => join(entry.parentPath, entry.name)).filter((path) => readFileSync(path, "latin1").includes(text));
 }
 
-function setup() {
+function setup(options: { importOnly?: string[] } = {}) {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
@@ -86,7 +86,7 @@ function setup() {
       calls.teams += 1;
       if (folder.kind !== "package") throw new Error("not a package");
       calls.imported.push(`${folder.scope}:${folder.document.package.agents.map((agent) => agent.name).join(",")}`);
-      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length, botIds: folder.document.package.agents.map((agent) => ({ id: `id-${agent.key}`, name: agent.name, folder: botFolderName(agent.name) })) };
+      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length, botIds: folder.document.package.agents.filter((agent) => !options.importOnly || options.importOnly.includes(botFolderName(agent.name))).map((agent) => ({ id: `id-${agent.key}`, name: agent.name, folder: botFolderName(agent.name) })) };
     },
     botMemory: (folder, botId) => (calls.memoryFor.push(`${folder}:${botId ?? "by name"}`), ["video-bot", "office-bot"].includes(folder)
       ? { dir: (mkdirSync(join(dataDir, "memory", folder), { recursive: true }), join(dataDir, "memory", folder)), written: () => { calls.written.push(folder); } }
@@ -112,7 +112,7 @@ describe("packs", () => {
       added: ["video-bot/render-steps.md", "video-bot/brand.md", "office-bot/brand.md"], updated: [], kept: [], noBot: ["nobody"],
     });
     expect(calls.written).toEqual(["video-bot", "office-bot"]);
-    expect(calls.memoryFor, "topics go to the bots this pack imported, not the first bot with the name").toEqual(["video-bot:id-video", "office-bot:id-office"]);
+    expect(calls.memoryFor, "topics go to the bots this pack imported, not the first bot with the name").toEqual(["video-bot:id-video", "office-bot:id-office", "nobody:by name"]);
     expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("White and blue.");
     writeFileSync(join(dataDir, "memory/office-bot/brand.md"), "# Brand\n\nOur own colours.\n");
     put(source, "topics/_shared/brand.md", "# Brand\n\nWhite, blue and grey.\n");
@@ -121,6 +121,13 @@ describe("packs", () => {
     });
     expect(readFileSync(join(dataDir, "memory/video-bot/brand.md"), "utf8")).toContain("grey");
     expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("Our own colours.");
+  });
+
+  it("gives topics for a bot the pack did not import to the workspace's bot with that name", async () => {
+    const { call, calls, dataDir } = setup({ importOnly: ["video-bot"] });
+    expect((await call("POST", "/api/packs/install", { source: pack() }))!.body.topics.added).toContain("office-bot/brand.md");
+    expect(calls.memoryFor).toContain("office-bot:by name");
+    expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("White and blue.");
   });
 
   it("never copies a topic that a link in the pack points at outside it", async () => {
