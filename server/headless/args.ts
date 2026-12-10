@@ -156,7 +156,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "brain history": { options: { path: { type: "string" }, limit: { type: "string" } }, positionals: 0 }, "brain undo": { options: {}, positionals: 1 }, "brain sync": { options: {}, positionals: 0 },
   "brain set": { options: { on: { type: "boolean" }, off: { type: "boolean" }, remote: { type: "string" }, branch: { type: "string" }, dir: { type: "string" }, "token-env": { type: "string" }, "forget-token": { type: "boolean" }, "sync-minutes": { type: "string" }, "email-domains": { type: "string" } }, positionals: 0 },
   "pack list": { options: {}, positionals: 0 }, "pack install": { options: { branch: { type: "string" }, "token-env": { type: "string" } }, positionals: 1 },
-  "pack update": { options: { "token-env": { type: "string" } }, positionals: 1 }, "pack answer": { options: { set: { type: "string", multiple: true } }, positionals: 1 }, "pack remove": { options: {}, positionals: 1 },
+  "pack update": { options: { "token-env": { type: "string" } }, positionals: 1 }, "pack answer": { options: { set: { type: "string", multiple: true } }, positionals: 1 }, "pack remove": { options: CAREFUL, positionals: 1 },
 };
 
 export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).map((verb) => verb.split(" ")[0]!));
