@@ -112,8 +112,14 @@ describe("services", () => {
 
   it("writes a launchd agent, bootstraps it in the user's session and reads its state", () => {
     const home = temp(), calls: string[] = [];
-    const exec: Exec = (command, args) => { calls.push([command, ...args].join(" ")); return args[0] === "print" ? { code: 0, stdout: "\tstate = running\n\tpid = 77\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }; };
-    const host = launchdHost({ home, uid: 501, exec });
+    let loaded = true;
+    const exec: Exec = (command, args) => {
+      calls.push([command, ...args].join(" "));
+      if (args[0] === "bootout") loaded = false;
+      if (args[0] === "bootstrap") loaded = true;
+      return args[0] === "print" ? (loaded ? { code: 0, stdout: "\tstate = running\n\tpid = 77\n", stderr: "" } : { code: 113, stdout: "", stderr: "" }) : { code: 0, stdout: "", stderr: "" };
+    };
+    const host = launchdHost({ home, uid: 501, exec, pause: () => {} });
     const service = { ...unit(home), label: serviceLabel("launchd", home, "core", "preview") };
     expect(host.install(service)).toEqual({ state: "running", pid: 77 });
     const plist = readFileSync(join(home, "Library/LaunchAgents", `${service.label}.plist`), "utf8");
@@ -124,6 +130,28 @@ describe("services", () => {
     expect(calls).toContain(`launchctl kickstart -k gui/501/${service.label}`);
     host.remove(service.label);
     expect(existsSync(join(home, "Library/LaunchAgents", `${service.label}.plist`))).toBe(false);
+  });
+
+  it("waits for launchd to unload a running agent before loading it again", () => {
+    const home = temp(), calls: string[] = [];
+    let state: "running" | "leaving" | "gone" | "spawn scheduled" = "running", prints = 0;
+    const exec: Exec = (command, args) => {
+      calls.push(args[0]!);
+      if (args[0] === "bootout") { state = "leaving"; prints = 0; }
+      if (args[0] === "bootstrap") {
+        if (state !== "gone") return { code: 5, stdout: "", stderr: "Bootstrap failed: 5: Input/output error" };
+        state = "spawn scheduled";
+      }
+      if (args[0] === "print") {
+        if (state === "leaving" && ++prints > 2) state = "gone";
+        return state === "gone" ? { code: 113, stdout: "", stderr: "" } : { code: 0, stdout: `\tstate = ${state}\n\tpid = 78\n`, stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const host = launchdHost({ home, uid: 501, exec, pause: () => {} });
+    const service = { ...unit(home), label: serviceLabel("launchd", home, "core", "preview") };
+    expect(host.install(service)).toEqual({ state: "starting", pid: 78 });
+    expect(calls.filter((call) => call === "bootstrap")).toEqual(["bootstrap"]);
   });
 
   it("gives two apps on one machine different service names", () => {

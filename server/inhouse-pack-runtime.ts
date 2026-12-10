@@ -280,8 +280,10 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
   };
 }
 
-export function launchdHost(options: { home: string; uid: number; exec?: Exec }): ServiceHost {
-  const exec = options.exec ?? execSync;
+const sleepSync = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+export function launchdHost(options: { home: string; uid: number; exec?: Exec; pause?: (ms: number) => void }): ServiceHost {
+  const exec = options.exec ?? execSync, pause = options.pause ?? sleepSync;
   const agentDir = join(options.home, "Library", "LaunchAgents");
   const plist = (label: string) => join(agentDir, `${label}.plist`);
   const domain = `gui/${options.uid}`;
@@ -291,12 +293,23 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec })
     const log = /<key>StandardOutPath<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(plist(label), "utf8"))?.[1];
     const detail = tail(log ?? "");
     if (shown.code !== 0) return { state: "stopped", ...(detail ? { detail } : {}) };
-    const state = /^\s*state = (\S+)/m.exec(shown.stdout)?.[1], pid = Number(/^\s*pid = (\d+)/m.exec(shown.stdout)?.[1]) || undefined;
+    const state = /^\s*state = (.+?)\s*$/m.exec(shown.stdout)?.[1], pid = Number(/^\s*pid = (\d+)/m.exec(shown.stdout)?.[1]) || undefined;
     const exit = Number(/last exit code = (-?\d+)/.exec(shown.stdout)?.[1] ?? 0);
-    const running = state === "running";
-    return { state: running ? "running" : exit ? "failed" : "stopped", ...(pid ? { pid } : {}), ...(!running && detail ? { detail } : {}) };
+    const running = state === "running", starting = state?.startsWith("spawn") === true;
+    return { state: running ? "running" : starting ? "starting" : exit ? "failed" : "stopped", ...(pid ? { pid } : {}), ...(!running && !starting && detail ? { detail } : {}) };
   };
-  const load = (label: string) => exec("launchctl", ["bootstrap", domain, plist(label)]);
+  const loaded = (label: string) => exec("launchctl", ["print", `${domain}/${label}`]).code === 0;
+  // launchctl bootout returns before the job has left the domain, and bootstrap fails until it has.
+  const unload = (label: string) => {
+    exec("launchctl", ["bootout", `${domain}/${label}`]);
+    for (let wait = 0; wait < 30 && loaded(label); wait++) pause(100);
+  };
+  const load = (label: string) => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (exec("launchctl", ["bootstrap", domain, plist(label)]).code === 0 || loaded(label)) return;
+      pause(200);
+    }
+  };
   return {
     kind: "launchd",
     install(unit) {
@@ -317,18 +330,18 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec })
         `<key>StandardErrorPath</key><string>${xml(unit.log)}</string>`,
         "</dict></plist>", "",
       ].join("\n"));
-      exec("launchctl", ["bootout", `${domain}/${unit.label}`]);
+      unload(unit.label);
       load(unit.label);
       return status(unit.label);
     },
-    start(label) { if (exec("launchctl", ["print", `${domain}/${label}`]).code !== 0) load(label); else exec("launchctl", ["kickstart", `${domain}/${label}`]); return status(label); },
-    stop(label) { exec("launchctl", ["bootout", `${domain}/${label}`]); return status(label); },
+    start(label) { if (!loaded(label)) load(label); else exec("launchctl", ["kickstart", `${domain}/${label}`]); return status(label); },
+    stop(label) { unload(label); return status(label); },
     restart(label) {
-      if (exec("launchctl", ["print", `${domain}/${label}`]).code !== 0) load(label);
+      if (!loaded(label)) load(label);
       else exec("launchctl", ["kickstart", "-k", `${domain}/${label}`]);
       return status(label);
     },
-    remove(label) { exec("launchctl", ["bootout", `${domain}/${label}`]); rmSync(plist(label), { force: true }); },
+    remove(label) { unload(label); rmSync(plist(label), { force: true }); },
     status,
   };
 }
