@@ -13,9 +13,9 @@ export interface BrainLayout { nodes: PlacedPage[]; links: BrainLink[]; groups: 
 
 export const groupOf = (path: string) => (path.includes("/") ? path.slice(0, path.indexOf("/")) : "");
 
-export function groupColor(groups: readonly string[], group: string): string {
+export function groupColor(groups: readonly string[], group: string, lightness = 60): string {
   const index = groups.indexOf(group);
-  return index < 0 ? "var(--color-ink-tertiary)" : `hsl(${Math.round((index * 137.508 + 200) % 360)} 62% 56%)`;
+  return index < 0 ? "var(--color-ink-tertiary)" : `hsl(${Math.round((index * 137.508 + 190) % 360)} 88% ${lightness}%)`;
 }
 
 export function layoutBrain(graph: BrainGraphData, size = 1000): BrainLayout {
@@ -51,7 +51,7 @@ export function layoutBrain(graph: BrainGraphData, size = 1000): BrainLayout {
     }
     for (const link of links) {
       const a = index.get(link.from)!, b = index.get(link.to)!;
-      const ex = x[a]! - x[b]!, ey = y[a]! - y[b]!, pull = Math.hypot(ex, ey) / k;
+      const ex = x[a]! - x[b]!, ey = y[a]! - y[b]!, pull = Math.hypot(ex, ey) / k / Math.sqrt(Math.max(degree[a]!, degree[b]!));
       dx[a]! -= ex * pull; dy[a]! -= ey * pull; dx[b]! += ex * pull; dy[b]! += ey * pull;
     }
     const heat = (size / 12) * (1 - round / rounds) + 0.5;
