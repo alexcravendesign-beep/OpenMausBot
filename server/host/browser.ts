@@ -575,6 +575,12 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     if (!profileId || CLOUD_HOME || deps.HOSTED_WORKSPACE) return undefined;
     return cfg.browserProfiles?.find((profile) => profile.id === profileId && profile.browser === "chrome")?.cdpUrl;
   }
+  /** The server Chrome a bot's browser attaches to through its profile's cdpUrl, as host:port; bots attached to one take turns. */
+  function sharedChromeOf(profile: string | undefined): string | undefined {
+    const cdpUrl = profileCdpUrl(browserProfileIdOf(profile));
+    if (!cdpUrl) return undefined;
+    try { const url = new URL(/^[a-z]+:\/\//i.test(cdpUrl) ? cdpUrl : `http://${cdpUrl}`); return `${url.hostname.replace(/^localhost$/, "127.0.0.1")}:${url.port || "80"}`; } catch { return cdpUrl; }
+  }
   function myChromeAvailable(): boolean {
     return DESKTOP_MANAGED || browserEngineAttachCdpUrl(cfg) !== null || Boolean(lentChrome?.lender());
   }
@@ -952,7 +958,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
 
   return {
     browserRuntime, browserLive, browserRoom, usedBrowserSessions, browserSweep, temporaryBrowserSessions, browserIdleMs: idleMs,
-    currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration,
+    currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration, sharedChromeOf,
     browserReady, currentBrowserSpec, loginInput, browserSystemPrompt, signedInSitesRefusal, closeBrowser, browserEngineSwitched,
     eraseDeletedBrowser, engineSummary, engineBrowsers, browserAudience, browserSessionsOf, signedInSitesTarget, uploadPaths,
     eraseAudienceBrowsers, browserOwners, closeCapBrowsers, signInBackupRoutes, browserPageUrl,

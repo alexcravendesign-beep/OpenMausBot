@@ -560,6 +560,7 @@ describe("configured My Chrome targets", () => {
         expect(agent?.spec.env).toMatchObject({ AGENT_BROWSER_CDP: target, AGENT_BROWSER_RESTORE_SAVE: "never" });
       }
       expect(host.currentBrowserSession("scout", "scout")).not.toBe(host.currentBrowserSession("scout", "chief"));
+      expect([host.sharedChromeOf("scout"), host.sharedChromeOf("chief"), host.sharedChromeOf("shared"), host.sharedChromeOf("work")]).toEqual(["127.0.0.1:9333", "127.0.0.1:9444", undefined, undefined]);
     } finally {
       vi.mocked(browserEngineStatus).mockRestore();
     }

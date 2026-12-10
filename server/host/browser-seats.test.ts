@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TurnResources, type TurnOwner } from "../turn-resources.ts";
-import { BROWSER_HANDED_OVER, BROWSER_WAITED, browserBusyText, browserResource, createBrowserSeats } from "./browser-seats.ts";
+import { BROWSER_HANDED_OVER, BROWSER_WAITED, SHARED_CHROME_IDLE_HANDOVER_MS, browserBusyText, browserResource, createBrowserSeats, sharedChromeBusyText } from "./browser-seats.ts";
 
 const A: TurnOwner = { threadId: "a", generation: "g-a" }, B: TurnOwner = { threadId: "b", generation: "g-b" }, C: TurnOwner = { threadId: "c", generation: "g-c" };
 const SESSION = "bot-1", RESOURCE = browserResource(SESSION);
@@ -39,6 +39,21 @@ describe("one bot's browser between its conversations", () => {
     await until(() => resources.owns(RESOURCE, B));
     expect(rows.at(-1)).toEqual({ threadId: "b", name: "The browser is free. Continuing." });
     expect(await seat.take(B, SESSION)).toBeNull();
+    end(B);
+  });
+
+  it("makes two bots attached to one server Chrome take turns, and keeps it for a quiet holder longer than a bot's own browser", async () => {
+    const { seat, resources, state, end } = seats({ idleHandoverMs: 60_000 });
+    expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
+    expect(await seat.take(B, "designer-bot"), "its own browser is not the shared Chrome").toBeNull();
+    expect(await seat.take(B, "designer-bot", undefined, "127.0.0.1:9333")).toBe(sharedChromeBusyText(20));
+    state.clock += 120_000;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(resources.owns("chrome:127.0.0.1:9333", B), "a Flow render's wait is not a quiet browser").toBe(false);
+    state.clock += SHARED_CHROME_IDLE_HANDOVER_MS;
+    await until(() => resources.owns("chrome:127.0.0.1:9333", B));
+    expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBe(sharedChromeBusyText(20));
+    end(A);
     end(B);
   });
 
