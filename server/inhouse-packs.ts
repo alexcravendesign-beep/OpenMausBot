@@ -259,9 +259,10 @@ function findManifests(root: string): string[] {
 function usedPaths(manifest: PackManifest, folder: string): string[] {
   const commands = (manifest.commands ?? []).map((command) => command.path);
   const cwds = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => (entry.cwd ? [entry.cwd] : []));
+    const named = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => entry.run.flatMap((part) => [...part.matchAll(/\{root\}\/([^\s{}]+)/g)].map((hit) => hit[1]!)));
   const skills = manifest.skills && manifest.skillsOnly ? manifest.skillsOnly.map((name) => `${manifest.skills}/${name}`) : [manifest.skills];
   const topics = manifest.topics && manifest.topicsOnly ? [...manifest.topicsOnly, SHARED_TOPICS].map((bot) => `${manifest.topics}/${bot}`) : [manifest.topics];
-  return [folder, ...skills, ...topics, manifest.tools, ...teamPaths(manifest), ...commands, ...cwds]
+  return [folder, ...skills, ...topics, manifest.tools, ...teamPaths(manifest), ...commands, ...cwds, ...named]
     .filter((path): path is string => Boolean(path)).map(packPath);
 }
 

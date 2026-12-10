@@ -385,6 +385,17 @@ describe("packs", () => {
     expect(isAccessRefusal("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")).toBe(false);
   });
 
+  it("keeps a shared script a nested pack's service runs from the top of the repo", async () => {
+    const { call, dataDir } = setup();
+    const source = temp();
+    put(source, "packs/relay/pack.json", JSON.stringify({ format: PACK_FORMAT, id: "relay", name: "Relay", services: [{ id: "relay", name: "Relay", run: ["sh", "{root}/shared/relay.sh"] }] }));
+    put(source, "shared/relay.sh", "sleep 60\n");
+    put(source, "unused/big.txt", "x\n");
+    expect((await call("POST", "/api/packs/install", { source, pack: "packs/relay" }))!.status).toBe(201);
+    expect(existsSync(join(dataDir, "packs/relay/shared/relay.sh"))).toBe(true);
+    expect(existsSync(join(dataDir, "packs/relay/unused"))).toBe(false);
+  });
+
   it("installs the workstreams chosen from one repo on top of the core pack, and removes one without touching the rest", async () => {
     const { call, machine, dataDir, brainConfig } = setup();
     const source = temp();
