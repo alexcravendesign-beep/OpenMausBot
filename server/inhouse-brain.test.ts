@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -175,6 +175,28 @@ describe("the brain's remote", () => {
     expect(result.state).toBe("pulled-and-pushed");
     expect(saved.length).toBeGreaterThan(0);
     expect(Math.max(...saved)).toBeLessThan(2_000);
+  });
+
+  it("leaves no brain behind when a clone fails, and clears ref locks a killed git left before fetching", async () => {
+    const parent = temp(), two = join(parent, "two");
+    await expect(cloneBrain(two, { url: join(parent, "missing.git") })).rejects.toThrow(/could not be copied/);
+    expect(readdirSync(parent)).toEqual([]);
+    const bare = join(temp(), "remote.git");
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    const one = brain();
+    await syncBrain(one, { url: bare });
+    await cloneBrain(two, { url: bare });
+    expect(readdirSync(parent)).toEqual(["two"]);
+    learnLesson(two, { area: "blogs", text: "A lesson from the second copy about checking prices twice.", author: ALEX });
+    await syncBrain(two, { url: bare });
+    const stale = join(one, ".git/refs/remotes/origin/main.lock"), fresh = join(one, ".git/refs/remotes/origin/other.lock");
+    writeFileSync(stale, "");
+    writeFileSync(fresh, "");
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(stale, old, old);
+    expect((await syncBrain(one, { url: bare })).state).toBe("pulled");
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh), "a lock a running git may hold is left alone").toBe(true);
   });
 
   it("never takes a token in the address and sends it only as a header", () => {

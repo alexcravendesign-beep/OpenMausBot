@@ -335,7 +335,7 @@ export function gitAsync(root: string, args: readonly string[], options: { env?:
     let stdout = "", stderr = "", error: Error | undefined;
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if (stdout.length < 16 * 1024 * 1024) stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => { if (stderr.length < 1024 * 1024) stderr += chunk; });
-    const timer = setTimeout(() => { error = new Error(`git ${args[0]} timed out`); child.kill("SIGKILL"); }, options.timeoutMs ?? 20_000);
+    const timer = setTimeout(() => { error = new Error(`git ${args[0]} timed out`); child.kill("SIGTERM"); }, options.timeoutMs ?? 20_000);
     child.on("error", (spawnError) => { error = spawnError; });
     child.on("close", (code) => { clearTimeout(timer); resolve({ status: error ? null : code, stdout, stderr, ...(error ? { error } : {}) }); });
   });
@@ -362,7 +362,7 @@ export function withBrainLock<T>(root: string, run: () => T): T {
   for (;;) {
     try { mkdirSync(lock); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try { if (Date.now() - statSync(lock).mtimeMs > 360_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
       if (Date.now() > deadline) throw new BrainRefusal("Another save to the brain is still running. Try again in a moment.");
       sleep(100);
     }
@@ -378,7 +378,7 @@ export async function withBrainLockAsync<T>(root: string, run: () => T): Promise
   for (;;) {
     try { mkdirSync(lock); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try { if (Date.now() - statSync(lock).mtimeMs > 360_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
       if (Date.now() > deadline) throw new BrainRefusal("Another save to the brain is still running. Try again in a moment.");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
