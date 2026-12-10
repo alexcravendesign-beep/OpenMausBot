@@ -264,6 +264,20 @@ describe("packs", () => {
     expect(await call("DELETE", "/api/packs/cooling-two")).toMatchObject({ status: 200 });
     expect(await call("POST", "/api/packs/install", { source, branch: "other" })).toMatchObject({ status: 201 });
     expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_one" });
+    expect(await call("PUT", "/api/packs/cooling-two/token", { token: "github_pat_own" })).toMatchObject({ status: 200 });
+    expect(await call("POST", "/api/packs/install", { source, branch: "other" })).toMatchObject({ status: 201 });
+    expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_own" });
+  });
+
+  it("does not bring back a token removed while an update was running", async () => {
+    const source = httpsPack();
+    const { call, brain, brainConfig } = setup();
+    await call("POST", "/api/packs/install", { source, token: "github_pat_old" });
+    const get = brain.packTokens.get;
+    brain.packTokens.get = (id) => { const saved = get(id); brain.packTokens.set(id, null); return saved; };
+    expect(await call("POST", "/api/packs/cooling/update", {})).toMatchObject({ status: 200 });
+    brain.packTokens.get = get;
+    expect(brainConfig()?.packTokens).toBeUndefined();
   });
 
   it("takes no token for a pack reached over SSH or file://, where git would not send it", async () => {
