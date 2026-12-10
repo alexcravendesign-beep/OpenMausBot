@@ -408,6 +408,19 @@ describe("packs", () => {
     expect(existsSync(join(dataDir, "packs/relay/unused"))).toBe(false);
   });
 
+  it("hides the pack's saved keys in a failed setup step's output", async () => {
+    const { call } = setup();
+    const source = pack({
+      questions: [{ id: "key", question: "Key?", env: "SETUP_KEY", secret: true }],
+      setup: [{ name: "prepare", run: ["sh", "-c", "echo \"key is $SETUP_KEY\"; exit 1"] }],
+    });
+    await call("POST", "/api/packs/install", { source });
+    await call("POST", "/api/packs/cooling/answers", { answers: { key: "very-secret-value" } });
+    const updated = await call("POST", "/api/packs/cooling/update", {});
+    expect(JSON.stringify(updated!.body)).not.toContain("very-secret-value");
+    expect(JSON.stringify(updated!.body)).toContain("key is [hidden]");
+  });
+
   it("installs the workstreams chosen from one repo on top of the core pack, and removes one without touching the rest", async () => {
     const { call, machine, dataDir, brainConfig } = setup();
     const source = temp();

@@ -592,14 +592,15 @@ export function createPacks(deps: PackDeps) {
     }
     return carried;
   };
-  const runStep = (argv: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ ok: boolean; detail?: string }> => new Promise((done) => {
+  const runStep = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, hidden: readonly string[]): Promise<{ ok: boolean; detail?: string }> => new Promise((done) => {
+    const hide = (text: string) => hidden.reduce((acc, value) => acc.split(value).join("[hidden]"), text);
     const child = spawn(argv[0]!, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const keep = (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-2000); };
     child.stdout.on("data", keep); child.stderr.on("data", keep);
     const timer = setTimeout(() => child.kill("SIGTERM"), 15 * 60_000);
     child.on("error", (error) => { clearTimeout(timer); done({ ok: false, detail: error.message }); });
-    child.on("close", (code) => { clearTimeout(timer); done(code === 0 ? { ok: true } : { ok: false, detail: out.trim().split("\n").slice(-5).join("\n") || `exited with ${code}` }); });
+    child.on("close", (code) => { clearTimeout(timer); done(code === 0 ? { ok: true } : { ok: false, detail: hide(out.trim().split("\n").slice(-5).join("\n")) || `exited with ${code}` }); });
   });
   const shellLine = (argv: readonly string[]) => argv.map((part) => `'${part.replace(/'/g, `'\\''`)}'`).join(" ");
 
@@ -625,14 +626,15 @@ export function createPacks(deps: PackDeps) {
     report.tools = [...new Set([...report.tools, ...spec.tools.map((tool) => tool.name)])];
     const env: NodeJS.ProcessEnv = { ...process.env, ...spec.env, PATH: [spec.binDir, dirname(run.node), spec.path].join(delimiter) };
     const secrets = run.secrets.get(id);
-    for (const [variable, from] of Object.entries(spec.secrets)) { const value = from.pack === id ? secrets[from.key] : run.secrets.get(from.pack)[from.key]; if (value) env[variable] = value; }
+    const hidden: string[] = [];
+    for (const [variable, from] of Object.entries(spec.secrets)) { const value = from.pack === id ? secrets[from.key] : run.secrets.get(from.pack)[from.key]; if (value) { env[variable] = value; hidden.push(value); } }
     mkdirSync(spec.env.OMB_PACK_DATA!, { recursive: true });
     const setupDone: Record<string, string> = {};
     for (const step of manifest.setup ?? []) {
       const print = fingerprint(spec.env.OMB_PACK_DIR!, step);
       if (carried.has(step.name)) { setupDone[step.name] = print; report.setup.push({ name: step.name, ok: true, skipped: true }); continue; }
       const argv = step.run.map((part) => expand(part, placesOf(id, state.pack), spec.env));
-      const result = await runStep(argv, step.cwd ? insidePack(spec.env.OMB_PACK_DIR!, step.cwd) : spec.env.OMB_PACK_HOME!, env);
+      const result = await runStep(argv, step.cwd ? insidePack(spec.env.OMB_PACK_DIR!, step.cwd) : spec.env.OMB_PACK_HOME!, env, hidden);
       if (result.ok) setupDone[step.name] = print;
       report.setup.push({ name: step.name, ...result });
     }
