@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 
 import { useBrainEvents, type BrainEvent } from "@/lib/brain-events";
 import { boundsOf, groupColor, layoutBrain, linkedTo, pageMatches, withoutFrontmatter, type BrainGraphData, type BrainLayout } from "@/lib/brain-map";
+import { setBrainOn } from "@/lib/brain-on";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
@@ -25,7 +26,8 @@ export function BrainMapPage() {
   const dispatch = useStoreDispatch();
   const back = useRef<HTMLButtonElement>(null);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [status, setStatus] = useState<BrainStatus | null>(null);
+  const [status, setShownStatus] = useState<BrainStatus | null>(null);
+  const setStatus = useCallback((next: BrainStatus) => { setShownStatus(next); setBrainOn(next.enabled); }, []);
   const [tab, setTab] = useState<"map" | "settings">("map");
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const pulseId = useRef(0);

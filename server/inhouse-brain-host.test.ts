@@ -20,9 +20,9 @@ const STRANGER = { kind: "session" } as RequestAuth;
 
 function host(initial: BrainConfig | null = null) {
   const dataDir = temp();
-  let stored: BrainConfig | null = initial;
+  let stored: BrainConfig | null = initial, switched = 0;
   const brain = createInhouseBrain({
-    dataDir, config: () => stored ?? undefined, save: (next) => { stored = next; },
+    dataDir, config: () => stored ?? undefined, save: (next) => { stored = next; }, switched: () => { switched += 1; },
     mayManage: (auth) => auth === OWNER, personName: () => "Nick",
   });
   const call = async (method: string, path: string, body?: unknown, auth = OWNER) => {
@@ -35,7 +35,7 @@ function host(initial: BrainConfig | null = null) {
     } as unknown as RouteContext);
     return out === PASS ? null : answer!;
   };
-  return { brain, call, dataDir, stored: () => stored, setStored: (next: BrainConfig) => { stored = next; } };
+  return { brain, call, dataDir, stored: () => stored, switched: () => switched, setStored: (next: BrainConfig) => { stored = next; } };
 }
 
 describe("the team brain in the app", () => {
@@ -140,6 +140,17 @@ describe("the team brain in the app", () => {
     expect(await call("GET", "/api/brain/search?q=freezers")).toMatchObject({ status: 409 });
     expect((await brain.syncNow()).state).toBe("up-to-date");
     expect((await call("GET", "/api/brain/search?q=freezers"))!.body.hits[0].path).toBe("Company/about.md");
+    brain.stop();
+  });
+
+  it("tells open apps when the brain is turned on or off, and not for other settings", async () => {
+    const { brain, call, switched } = host();
+    await call("PUT", "/api/brain/settings", { enabled: true });
+    expect(switched()).toBe(1);
+    await call("PUT", "/api/brain/settings", { syncMinutes: 0 });
+    expect(switched()).toBe(1);
+    await call("PUT", "/api/brain/settings", { enabled: false });
+    expect(switched()).toBe(2);
     brain.stop();
   });
 

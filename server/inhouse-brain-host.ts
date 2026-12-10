@@ -32,6 +32,8 @@ export interface InhouseBrainDeps {
   mayManage(auth: RequestAuth): boolean;
   personName(auth: RequestAuth): string;
   log?(line: string): void;
+  /** Called when the brain is turned on or off, so open apps can show or hide it. */
+  switched?(): void;
 }
 
 export interface BrainSettings {
@@ -315,9 +317,11 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     if (next.remote) next.remote = checkRemoteUrl(next.remote);
     if (next.branch) next.branch = checkBranch(next.branch);
     if (next.dir && !isAbsolute(next.dir)) throw new BrainRefusal("The brain's folder must be an absolute path.");
+    const wasOn = settings().enabled;
     deps.save(brainConfigSchema.parse(next));
     ready = null;
     schedule();
+    if (settings().enabled !== wasOn) deps.switched?.();
   };
 
   const routes: RouteHandler = async ({ req, res, url, path, method, auth, json, readBody }) => {
