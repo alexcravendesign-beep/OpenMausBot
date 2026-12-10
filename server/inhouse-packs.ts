@@ -670,10 +670,11 @@ export function createPacks(deps: PackDeps) {
         cwd: spec.services[service.id]!.cwd, log: join(packLogDir(deps.dataDir, id), `${service.id}.log`), env: { ...RUN_AS_NODE_ENV },
       });
       services[service.id] = label;
-      report.services.push({ id: service.id, name: service.name, ...status });
+      report.services.push({ id: service.id, name: service.name, ...(state.stoppedServices?.includes(service.id) ? run.services.stop(label) : status) });
     }
     for (const [key, label] of Object.entries(state.services ?? {})) if (!(key in services)) run.services.remove(label);
     state.services = services;
+    if (state.stoppedServices) state.stoppedServices = state.stoppedServices.filter((service) => service in services);
   };
 
   const restartServices = async (id: string) => {

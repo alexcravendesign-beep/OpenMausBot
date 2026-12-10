@@ -492,6 +492,8 @@ describe("packs", () => {
     machine.restarts.length = 0;
     await call("POST", "/api/packs/news/answers", { answers: { "api-key": "another-news-key" } });
     expect(machine.restarts, "a service the owner stopped stays stopped").toEqual([]);
+    expect((await call("POST", "/api/packs/news/update", {}))!.status).toBe(200);
+    expect(machine.services.get(label)!.state, "an update keeps a stopped service stopped").toBe("stopped");
     await call("POST", "/api/packs/news/services/relay/start");
     machine.services.get(label)!.state = "stopped";
     await call("POST", "/api/packs/news/answers", { answers: { "api-key": "secret-news-key" } });
