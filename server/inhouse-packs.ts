@@ -24,6 +24,13 @@ const PACK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_MAX_BYTES = 1024 * 1024;
 const SEED_MAX_FILES = 5_000;
 const SKIPPED_DIRS = new Set([".git", "node_modules", ".obsidian", ".trash"]);
+const SHARED_TOPICS = "_shared";
+const TOPIC_FILE = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,199}\.md$/u;
+const BOT_FOLDER = /^[a-z0-9][a-z0-9-]{0,79}$/;
+const holdersSchema = z.record(z.string(), z.array(z.string()));
+
+/** The folder a bot's topics sit in inside a pack: its name in lower case, words joined by dashes. */
+export const botFolderName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 const relativePath = z.string().trim().min(1).max(200).refine((value) => !isAbsolute(value) && !value.split(/[\\/]/).includes(".."), "must be a path inside the pack");
 
@@ -42,6 +49,9 @@ export const packManifestSchema = z.object({
   brainSkip: z.array(relativePath).max(50).optional(),
   /** Folder of tool folders, each with a tool.json; "tools" when absent. */
   tools: relativePath.optional(),
+  /** Folder of the bots' memory topics: one folder per bot named by `botFolderName`, and `_shared` holding topics several
+   * bots keep, with a holders.json mapping each file to the bot folders that get it. */
+  topics: relativePath.optional(),
   /** Folder of skill folders, each with a SKILL.md, shared with every bot. */
   skills: relativePath.optional(),
   /** My Chrome profiles; `cdpUrl` attaches to a Chrome already running on the server, `bots` names who uses it. */
@@ -69,6 +79,7 @@ interface PackState {
   brainFiles: Record<string, string>;
   skills: Record<string, string>;
   teams?: Record<string, { section: string; bots: number }>;
+  topics?: Record<string, string>;
   answers?: Record<string, string>;
 }
 
@@ -79,6 +90,7 @@ export interface PackReport {
   brain: { added: string[]; updated: string[]; kept: string[] };
   skills: { added: string[]; updated: string[]; kept: string[]; failed: Array<{ name: string; error: string }> };
   teams: Array<{ path: string; added: boolean; section: string; bots: number }>;
+  topics: { added: string[]; updated: string[]; kept: string[]; noBot: string[] };
   browserProfiles: { added: string[]; assigned: string[]; failed: string[] };
   everyBotRules: "set" | "kept" | "none";
   tools: string[];
@@ -91,6 +103,8 @@ export interface PackDeps {
   brain(): Promise<string>;
   addBrainEmailDomains(domains: readonly string[]): void;
   importTeam(folder: ShareFolder): Promise<{ section: string; bots: number }>;
+  /** The memory folder of the bot whose `botFolderName` is `folder`, and what to call once its topics are written; null when there is no such bot. */
+  botMemory(folder: string): { dir: string; written(): void } | null;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
   assignBrowserProfile(botName: string, profileId: string): string | null;
   everyBotRules(): string;
@@ -136,6 +150,10 @@ function teamPaths(manifest: PackManifest): string[] {
 function brainSkipPaths(manifest: PackManifest): string[] {
   return [...(manifest.brainSkip ?? []), ...teamPaths(manifest), manifest.skills, manifest.tools ?? "tools", "pack.json"]
     .filter((path): path is string => Boolean(path)).map(packPath);
+}
+
+function isSmallFile(path: string): boolean {
+  try { const stat = lstatSync(path); return stat.isFile() && stat.size <= FILE_MAX_BYTES; } catch { return false; }
 }
 
 function readTeam(packDir: string, path: string): ShareFolder {
@@ -212,6 +230,53 @@ export function createPacks(deps: PackDeps) {
     });
   };
 
+  const installTopics = (manifest: PackManifest, packDir: string, state: PackState, report: PackReport) => {
+    if (!manifest.topics) return;
+    const topicsDir = insidePack(packDir, manifest.topics);
+    if (!existsSync(topicsDir)) return;
+    const byBot = new Map<string, Array<{ name: string; from: string }>>();
+    const give = (bot: string, name: string, from: string) => {
+      if (!BOT_FOLDER.test(bot) || !TOPIC_FILE.test(name) || !isSmallFile(from)) return;
+      byBot.set(bot, [...(byBot.get(bot) ?? []), { name, from }]);
+    };
+    for (const folder of readdirSync(topicsDir, { withFileTypes: true })) {
+      if (!folder.isDirectory() || folder.name === SHARED_TOPICS) continue;
+      for (const file of readdirSync(join(topicsDir, folder.name))) give(folder.name, file, join(topicsDir, folder.name, file));
+    }
+    const sharedDir = join(topicsDir, SHARED_TOPICS);
+    if (existsSync(join(sharedDir, "holders.json"))) {
+      let raw: unknown = null;
+      try { raw = JSON.parse(readFileSync(join(sharedDir, "holders.json"), "utf8")); } catch { /* refused below */ }
+      const holders = holdersSchema.safeParse(raw);
+      if (!holders.success) throw new BrainRefusal(`${manifest.topics}/${SHARED_TOPICS}/holders.json must map each topic file to a list of bot folders.`);
+      for (const [file, bots] of Object.entries(holders.data)) for (const bot of bots) give(bot, file, join(sharedDir, file));
+    }
+    const recorded = { ...state.topics };
+    for (const [bot, files] of byBot) {
+      const memory = deps.botMemory(bot);
+      if (!memory) { report.topics.noBot.push(bot); continue; }
+      let wrote = false;
+      for (const { name, from } of files) {
+        const key = `${bot}/${name}`, target = join(memory.dir, name);
+        const incoming = readFileSync(from), incomingSha = sha(incoming);
+        if (existsSync(target)) {
+          const currentSha = sha(readFileSync(target));
+          if (currentSha === incomingSha) { recorded[key] = incomingSha; continue; }
+          if (recorded[key] !== currentSha) { report.topics.kept.push(key); continue; }
+          report.topics.updated.push(key);
+        } else {
+          if (recorded[key]) { report.topics.kept.push(key); continue; }
+          report.topics.added.push(key);
+        }
+        writeFileAtomic(target, incoming, { mode: 0o600 });
+        recorded[key] = incomingSha;
+        wrote = true;
+      }
+      if (wrote) memory.written();
+    }
+    state.topics = recorded;
+  };
+
   const installSkills = (manifest: PackManifest, packDir: string, state: PackState, report: PackReport) => {
     if (!manifest.skills) return;
     const skillsDir = insidePack(packDir, manifest.skills);
@@ -271,7 +336,7 @@ export function createPacks(deps: PackDeps) {
     const report: PackReport = {
       id: manifest.id, name: manifest.name, ...(manifest.version ? { version: manifest.version } : {}),
       brain: { added: [], updated: [], kept: [] }, skills: { added: [], updated: [], kept: [], failed: [] },
-      teams: [], browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
+      teams: [], topics: { added: [], updated: [], kept: [], noBot: [] }, browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
       tools: loadPackTools(packsDir).filter((tool) => tool.pack === manifest.id).map((tool) => tool.name), questions: manifest.questions?.length ?? 0,
     };
     try {
@@ -286,6 +351,7 @@ export function createPacks(deps: PackDeps) {
         state.teams = { ...state.teams, [path]: imported };
         report.teams.push({ path, added: true, ...imported });
       }
+      installTopics(manifest, packDir, state, report);
       if (manifest.browserProfiles?.length) {
         report.browserProfiles.added = deps.addBrowserProfiles(manifest.browserProfiles.map(({ id, name, cdpUrl }) => ({ id, name, ...(cdpUrl ? { cdpUrl } : {}) })));
         for (const profile of manifest.browserProfiles) {
