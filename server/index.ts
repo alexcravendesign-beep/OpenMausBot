@@ -394,7 +394,7 @@ import { skillReferencesSha256 } from "./skill-storage.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts"; import { startSkillUsageHost } from "./host/skill-usage-host.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
-import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts"; import { seedStarterNotes } from "./starter-notes.ts"; import { createInhouseBrain } from "./inhouse-brain-host.ts";
+import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts"; import { seedStarterNotes } from "./starter-notes.ts"; import { createInhouseBrain } from "./inhouse-brain-host.ts"; import { createPacks } from "./inhouse-packs.ts"; import { importPackageDocument } from "./package-import.ts"; import { parsePackageDocument } from "../shared/package-format.ts"; import { setBrowserProfileCdpUrls } from "./config.ts";
 import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
 import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts"; import { createTeammateSkillsHost } from "./host/teammate-skills-host.ts"; import { liveTeammateSkillsMode } from "./config-switches-live.ts";
@@ -788,7 +788,40 @@ bindThreadLogCapProvider(() => threadLogCapOrDefault(threadEventLogMaxBytes(cfg)
 bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays));
 bindSafetyFloor(() => cfg); bindPrivacy(() => cfg); { const carried = carriedOptOut(cfg.privacy, process.env); if (carried) { try { saveConfig(carried); cfg.privacy = carried.privacy; } catch (error) { console.warn(`privacy: could not keep the desktop's usage-data opt-out: ${error instanceof Error ? error.message : String(error)}`); } } } const dailyCheckin = checkinSilenced(process.env, { desktopManaged: DESKTOP_MANAGED, source: serverInstall() === "source" }) ? null : createDailyCheckin({ dataDir: DATA_DIR, enabled: () => currentPrivacy().dailyCheckin, version: serverVersion(), kind: CLOUD_TEAM ? "team-cloud" : CLOUD_HOME ? "my-cloud" : HOSTED_WORKSPACE ? "hosted" : serverInstall() === "docker" ? "docker" : "self-hosted" });
 const inhouseBrain = createInhouseBrain({ dataDir: DATA_DIR, config: () => cfg.brain ?? undefined, save: (brain) => { saveConfig({ brain }); cfg.brain = brain; }, mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name ?? "", log: (line) => console.warn(line) });
-ROUTES.push(inhouseBrain.routes); setTimeout(() => inhouseBrain.start(), 5_000).unref();
+ROUTES.push(inhouseBrain.routes);
+const inhousePacks = createPacks({
+  dataDir: DATA_DIR, skillsRoot: skillsLibraryRoot(), mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name ?? "",
+  brain: () => inhouseBrain.enable(), addBrainEmailDomains: (domains) => inhouseBrain.addEmailDomains(domains),
+  importTeam: async (document) => {
+    const imported = importPackageDocument(parsePackageDocument(document, { trust: "file" }), { trust: "file", mode: "add" }, packageImportDeps(await defaultSelection()));
+    if (imported.alreadyAdded) return { section: "", bots: 0 };
+    for (const bot of imported.bots) broadcast({ kind: "bot", bot: publicBot(store.bot(bot.id) ?? bot) });
+    for (const group of imported.groups) broadcast({ kind: "group", group: groupWithThread(group) });
+    return { section: imported.section, bots: imported.bots.length };
+  },
+  addBrowserProfiles: (profiles) => {
+    const existing = cfg.browserProfiles ?? [];
+    const added = profiles.filter((profile) => !existing.some((have) => have.id === profile.id));
+    if (!added.length) return [];
+    saveConfig({ browserProfiles: [...existing.map(({ id, name, browser }) => ({ id, name, ...(browser ? { browser } : {}) })), ...added.map(({ id, name }) => ({ id, name, browser: "chrome" as const }))] });
+    const cdpUrls = Object.fromEntries(added.flatMap((profile) => (profile.cdpUrl ? [[profile.id, profile.cdpUrl]] : [])));
+    if (Object.keys(cdpUrls).length) setBrowserProfileCdpUrls(cdpUrls);
+    cfg.browserProfiles = loadConfig().browserProfiles;
+    return added.map((profile) => profile.id);
+  },
+  assignBrowserProfile: (botName, profileId) => {
+    const bot = store.bots.find((candidate) => !candidate.hidden && candidate.name.toLowerCase() === botName.toLowerCase());
+    if (!bot) return "no bot has that name";
+    if (bot.busy) return "the bot is working; choose the profile in its settings";
+    const patched = store.patchBotProfile(bot.id, { browserProfile: profileId });
+    if (!patched) return "the profile could not be set";
+    broadcast({ kind: "bot", bot: publicBot(patched) });
+    return null;
+  },
+  everyBotRules: () => cfg.everyBotRules ?? "", setEveryBotRules: (text) => { saveConfig({ everyBotRules: text }); cfg.everyBotRules = text; },
+  enableSkillsLibrary: () => { if (skillsLibraryEnabled(cfg)) return; saveConfig({ features: { skillsLibrary: true } }); cfg.features = { ...cfg.features, skillsLibrary: true }; },
+});
+ROUTES.push(inhousePacks.routes); setTimeout(() => inhouseBrain.start(), 5_000).unref();
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR }); const extractor = createExtractor({ config: () => cfg, timeZone: () => proactive.brief.timeZone() });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
 const emailSignIn = createEmailSignIn({
