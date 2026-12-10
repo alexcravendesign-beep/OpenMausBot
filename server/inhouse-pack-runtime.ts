@@ -240,9 +240,10 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
   const logs = new Map<string, string>();
   const status = (label: string): ServiceStatus => {
     if (!existsSync(unitFile(label))) return { state: "missing" };
-    const shown = ctl("show", `${label}.service`, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "Result");
+    const shown = ctl("show", `${label}.service`, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "Result");
     const field = (name: string) => new RegExp(`^${name}=(.*)$`, "m").exec(shown.stdout)?.[1]?.trim() ?? "";
-    const active = field("ActiveState"), pid = Number(field("MainPID")) || undefined;
+    const loaded = field("LoadState"), active = field("ActiveState"), pid = Number(field("MainPID")) || undefined;
+    if (loaded && loaded !== "loaded") return { state: "failed", detail: `systemd did not load the unit (${loaded}); see systemd-analyze --user verify ${unitFile(label)}` };
     const log = logs.get(label) ?? /StandardOutput=append:(.*)/.exec(readFileSync(unitFile(label), "utf8"))?.[1];
     const detail = tail(log ?? "");
     const state: ServiceState = active === "active" ? "running" : active === "activating" ? "starting" : active === "failed" ? "failed" : "stopped";
@@ -256,7 +257,7 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
       logs.set(unit.label, unit.log);
       writeFileSync(unitFile(unit.label), [
         "[Unit]", `Description=${unit.description.replace(/\n/g, " ")}`, "",
-        "[Service]", `ExecStart=${unit.argv.map(systemdArg).join(" ")}`, `WorkingDirectory=${systemdArg(unit.cwd)}`,
+        "[Service]", `ExecStart=${unit.argv.map(systemdArg).join(" ")}`, `WorkingDirectory=${unit.cwd.replace(/%/g, "%%")}`,
         ...Object.entries(unit.env ?? {}).map(([key, value]) => `Environment=${systemdArg(`${key}=${value}`)}`),
         `StandardOutput=append:${unit.log}`, `StandardError=append:${unit.log}`, "Restart=on-failure", "RestartSec=5", "",
         "[Install]", "WantedBy=default.target", "",

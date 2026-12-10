@@ -90,17 +90,24 @@ describe("services", () => {
 
   it("writes a systemd user unit, enables and starts it, reads its state and removes it", () => {
     const home = temp(), calls: string[] = [];
-    const exec: Exec = (command, args) => { calls.push([command, ...args].join(" ")); return { code: 0, stdout: args.includes("show") ? "ActiveState=active\nSubState=running\nMainPID=42\n" : "", stderr: "" }; };
+    const exec: Exec = (command, args) => { calls.push([command, ...args].join(" ")); return { code: 0, stdout: args.includes("show") ? "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=42\n" : "", stderr: "" }; };
     const host = systemdHost({ home, exec });
     const service = unit(home);
     expect(host.install(service)).toEqual({ state: "running", pid: 42 });
     const file = readFileSync(join(home, ".config/systemd/user", `${service.label}.service`), "utf8");
     expect(file).toContain('ExecStart="/opt/node" "/data/run.mjs" "/data dir" "service" "core" "preview"');
     expect(file).toContain('Environment="ELECTRON_RUN_AS_NODE=1"');
+    expect(file).toContain("WorkingDirectory=/data/packs/core\n");
     expect(file).toContain("Restart=on-failure");
     expect(calls).toEqual(["systemctl --user daemon-reload", `systemctl --user enable ${service.label}.service`, `systemctl --user restart ${service.label}.service`, expect.stringContaining("show")]);
     host.remove(service.label);
     expect(host.status(service.label)).toEqual({ state: "missing" });
+  });
+
+  it("reports a unit systemd would not load as failed", () => {
+    const home = temp();
+    const exec: Exec = (_command, args) => ({ code: 0, stdout: args.includes("show") ? "LoadState=bad-setting\nActiveState=inactive\n" : "", stderr: "" });
+    expect(systemdHost({ home, exec }).install(unit(home))).toMatchObject({ state: "failed", detail: expect.stringContaining("bad-setting") });
   });
 
   it("writes a launchd agent, bootstraps it in the user's session and reads its state", () => {
