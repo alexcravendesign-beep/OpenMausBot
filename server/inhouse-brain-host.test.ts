@@ -35,7 +35,7 @@ function host(initial: BrainConfig | null = null) {
     } as unknown as RouteContext);
     return out === PASS ? null : answer!;
   };
-  return { brain, call, dataDir, stored: () => stored };
+  return { brain, call, dataDir, stored: () => stored, setStored: (next: BrainConfig) => { stored = next; } };
 }
 
 describe("the team brain in the app", () => {
@@ -143,6 +143,23 @@ describe("the team brain in the app", () => {
     brain.stop();
   });
 
+  it("tries a failed first clone again at once when the remote or its token changed", async () => {
+    const remote = join(temp(), "remote.git");
+    const { brain, setStored } = host({ enabled: true, remote, token: "old" });
+    expect(brain.root()).toBeNull();
+    await vi.waitFor(() => expect(brain.status()).toMatchObject({ cloning: false, error: expect.stringContaining("could not be copied") }), { timeout: 5000 });
+    expect(brain.root(), "the same settings wait before trying again").toBeNull();
+    expect(brain.status()).toMatchObject({ cloning: false });
+    const source = join(temp(), "source");
+    ensureBrain(source);
+    spawnSync("git", ["clone", "-q", "--bare", source, remote]);
+    setStored({ enabled: true, remote, token: "new" });
+    expect(brain.root()).toBeNull();
+    expect(brain.status()).toMatchObject({ cloning: true });
+    await vi.waitFor(() => expect(brain.root()).toBeTruthy(), { timeout: 5000 });
+    brain.stop();
+  });
+
   it("leaves the block out for bots it is off for, loads the chosen pages, and tells bots when rules are people-only", async () => {
     const { brain, call } = host({ enabled: true });
     await call("PUT", "/api/brain/page", { path: "Brands/acme.md", content: "# Acme\n\nAcme ships in white.\n" });
@@ -167,6 +184,7 @@ describe("the team brain in the app", () => {
     const res = { writeHead: () => {}, flushHeaders: () => {}, write: (line: string) => { written.push(line); return true; }, end: () => {}, on: (event: string, fn: () => void) => { if (event === "close") close = fn; } };
     const url = new URL("http://host/api/brain/events");
     await brain.routes({ req: {}, res, url, path: url.pathname, method: "GET", auth: OWNER, json: () => {}, readBody: async () => null } as unknown as RouteContext);
+    await new Promise(setImmediate);
     await call("PUT", "/api/brain/page", { path: "Brands/acme.md", content: "# Acme\n" });
     expect(written[0]).toBe(`data: ${JSON.stringify({ kind: "page", by: "Nick", paths: ["Brands/acme.md"] })}\n\n`);
     const file = (brain.mounts({ id: "b1", name: "ALEX" }).brain as { env: Record<string, string> }).env.OMB_BRAIN_ACTIVITY!;
