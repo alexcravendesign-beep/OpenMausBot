@@ -695,6 +695,10 @@ export function createPacks(deps: PackDeps) {
       manifest = readPackManifest(staged, folder || undefined);
       const missing = (manifest.requires ?? []).filter((need) => !readState(need));
       if (missing.length) throw new BrainRefusal(`${manifest.name} needs the ${missing.join(", ")} pack${missing.length > 1 ? "s" : ""}. Install ${missing.length > 1 ? "them" : "it"} first.`);
+      for (const command of manifest.commands ?? []) {
+        const owner = installedIds().find((other) => other !== manifest.id && readState(other)?.commands?.includes(command.name));
+                if (owner) throw new BrainRefusal(`${manifest.name} brings the command ${command.name}, which the ${owner} pack already has. Remove that pack first or rename the command.`);
+      }
       if (usesRuntime(manifest)) runtime();
       prunePack(staged, manifest, folder ?? "");
     } catch (error) {

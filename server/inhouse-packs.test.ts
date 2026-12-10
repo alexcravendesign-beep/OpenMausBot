@@ -385,6 +385,18 @@ describe("packs", () => {
     expect(isAccessRefusal("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")).toBe(false);
   });
 
+  it("refuses a pack whose command another installed pack already has", async () => {
+    const { call, dataDir } = setup();
+    const source = temp();
+    for (const id of ["first", "second"]) {
+      put(source, `packs/${id}/pack.json`, JSON.stringify({ format: PACK_FORMAT, id, name: id, commands: [{ name: "build", path: `packs/${id}/bin/build`, description: "Build" }] }));
+      put(source, `packs/${id}/bin/build`, `#!/bin/sh\necho ${id}\n`);
+    }
+    expect((await call("POST", "/api/packs/install", { source, pack: "packs/first" }))!.status).toBe(201);
+    await expect(call("POST", "/api/packs/install", { source, pack: "packs/second" })).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("the first pack already has") } });
+    expect(spawnSync(join(dataDir, "packs/.bin/build"), { encoding: "utf8" }).stdout.trim()).toBe("first");
+  });
+
   it("keeps a shared script a nested pack's service runs from the top of the repo", async () => {
     const { call, dataDir } = setup();
     const source = temp();
