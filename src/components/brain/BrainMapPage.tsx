@@ -270,9 +270,9 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
           <button type="button" className="ui-icon-button" aria-label={t("brain.zoomOut")} title={t("brain.zoomOut")} onClick={() => zoomAt(0.8)}><Minus size={16} /></button>
           <button type="button" className="ui-icon-button" aria-label={t("brain.fit")} title={t("brain.fit")} onClick={fit}><Maximize2 size={16} /></button>
         </div>
-        <ul aria-label={t("brain.folders")} className={`absolute right-3 top-12 flex max-w-[calc(100%-1.5rem)] flex-wrap justify-end gap-0.5 rounded-2xl p-1 sm:top-3 sm:max-w-[55%] ${ELEVATED_FLOAT}`}>
+        <ul aria-label={t("brain.folders")} className={`absolute left-3 right-3 top-12 flex gap-0.5 overflow-x-auto rounded-2xl p-1 sm:left-auto sm:top-3 sm:max-w-[55%] sm:flex-wrap sm:justify-end sm:overflow-visible ${ELEVATED_FLOAT}`}>
           {layout.groups.map((name) => (
-            <li key={name || "."}>
+            <li key={name || "."} className="shrink-0">
               <button type="button" aria-pressed={group === name} onClick={() => setGroup((current) => (current === name ? null : name))}
                 className="flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-ink-secondary transition-colors duration-120 hover:bg-ink/[0.06] aria-pressed:bg-ink/[0.08] aria-pressed:text-ink motion-reduce:transition-none">
                 <span className="size-2 rounded-full" style={{ background: groupColor(layout.groups, name), boxShadow: `0 0 6px ${groupColor(layout.groups, name)}` }} />
