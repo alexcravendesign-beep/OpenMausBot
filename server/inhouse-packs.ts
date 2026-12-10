@@ -405,11 +405,12 @@ export function createPacks(deps: PackDeps) {
     return report;
   };
 
+  const onBrainHost = (source: string): boolean => hostOf(source) !== null && hostOf(deps.tokens.brain().remote ?? "") === hostOf(source);
+
   const tokenState = (id: string, source: string) => {
     const remote = !isLocalSource(source);
     const hasToken = remote && deps.tokens.get(id)?.repo === source;
-    const brain = deps.tokens.brain();
-    const offerBrainToken = remote && !hasToken && Boolean(brain.token) && hostOf(source) !== null && hostOf(brain.remote ?? "") === hostOf(source);
+    const offerBrainToken = remote && !hasToken && Boolean(deps.tokens.brain().token) && onBrainHost(source);
     return { remote, hasToken, offerBrainToken };
   };
 
@@ -472,6 +473,7 @@ export function createPacks(deps: PackDeps) {
     const reuse = "useBrainToken" in parsed.data;
     const token = reuse ? deps.tokens.brain().token : (parsed.data as { token: string }).token;
     if (!token) return [400, { error: "The brain has no token saved." }];
+    if (reuse && !onBrainHost(state.source)) return [400, { error: `The brain's token is only offered to a pack on the brain's own host. Add a read-only token for ${state.source}.` }];
     mkdirSync(packsDir, { recursive: true });
     const why = await remoteRefusal(packsDir, state.source, token);
     if (why) {
