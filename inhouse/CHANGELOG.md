@@ -2,6 +2,27 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-10 — pinned panels are kept on the server, the same in every browser
+
+What: the web pages pinned beside the chat (Settings → Layout → Pinned panels) are saved in the server's config as
+`webPanels` as well as in the browser. `GET /api/config` and the config frame carry the list (`null` when none was ever
+saved); `PUT /api/config {webPanels}` replaces it whole, at most six. `src/lib/web-panel-preferences.ts` saves every pin,
+unpin, rename and reorder there too, and `useSharedWebPanels` in `App.tsx` takes the server's list into this browser's
+copy whenever it changes. A browser that finds no list on the server offers its own once, so the first browser opened
+after the update hands its panels over. A refused save (a phone may change only keys; an older server) keeps the
+browser's own list.
+Why: Nick, 10 Dec 2026: pages he pinned in the mini's browser (the jobs board, Flow) did not show when he opened the
+same app from the Studio. Upstream kept the list in each browser's localStorage only, so every browser, and every
+address for the same box, had its own.
+Schema in the new `server/inhouse-web-panels.ts`. Core files touched: 7 (`server/config.ts` +0 lines, three lines
+edited, at its size-ratchet limit of 1,191; `server/index.ts` +0, one line edited (line-count pin kept),
+`src/App.tsx` +2, `src/lib/config-status-frame.ts` +2/-1, `src/lib/web-panel-preferences.ts` +52/-3,
+`src/lib/web-panels.ts` +2/-2, `src/state/config-status.ts` +3). Verify: `server/inhouse-web-panels.test.ts` and
+`src/lib/web-panel-preferences.shared.test.ts` pass; on the box, pin a page in one browser and it shows in another
+within a few seconds, without a reload.
+Kill question: could a person do this without the patch? Only by re-pinning in every browser and on every address,
+and keeping them matched by hand. Stands.
+
 ## 2026-12-09 — bots run flowctl from their own shell, whatever computer the turn has
 
 What: `server/inhouse-host-tools.ts` adds one sentence to the end of every turn's surface text (`surfacePrompt` in

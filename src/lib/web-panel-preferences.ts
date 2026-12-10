@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+import { api } from "@/state/api";
 
 import { parseWebPanels, type WebPanel } from "./web-panels";
 
@@ -57,7 +59,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function setWebPanels(panels: readonly WebPanel[]): void {
+function writeLocal(panels: readonly WebPanel[]): void {
   const raw = JSON.stringify(panels);
   sessionPanels = parseWebPanels(raw);
   try {
@@ -68,6 +70,55 @@ export function setWebPanels(panels: readonly WebPanel[]): void {
     writeFailed = true;
   }
   notify();
+}
+
+/** Pin, unpin, reorder or rename: this browser's copy changes at once and the list is saved on the server, which tells
+ * every other open window. */
+export function setWebPanels(panels: readonly WebPanel[]): void {
+  writeLocal(panels);
+  pushShared(readPanels());
+}
+
+// In-house (10 Dec 2026): the list lives in the server's config so the same pages show in every browser and on every
+// computer that opens this app. This browser's storage is its copy, used until the server's answer arrives.
+let pushing = 0;
+let offered = false;
+
+function pushShared(panels: readonly WebPanel[]): void {
+  pushing += 1;
+  void api("/api/config", { method: "PUT", body: JSON.stringify({ webPanels: panels }) })
+    .catch(() => {}) // an older server, or a phone (it may change only keys): this browser keeps its own list
+    .finally(() => { pushing -= 1; });
+}
+
+/** `shared`: the server's list from its config. undefined: a server that doesn't keep one. null: none saved there yet,
+ * so this browser's list (if any) becomes the shared one. While this window's own save is on its way, an answer from
+ * before it is not taken. */
+export function adoptSharedWebPanels(shared: unknown): void {
+  if (shared === undefined) return;
+  if (shared === null || !Array.isArray(shared)) {
+    if (offered) return;
+    offered = true;
+    const mine = latestWebPanels();
+    if (mine.length) pushShared(mine);
+    return;
+  }
+  offered = true;
+  if (pushing > 0) return;
+  const next = parseWebPanels(JSON.stringify(shared));
+  if (JSON.stringify(next) !== JSON.stringify(latestWebPanels())) writeLocal(next);
+}
+
+export function useSharedWebPanels(shared: unknown): void {
+  const key = shared === undefined ? "absent" : JSON.stringify(shared);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the list's content, not its identity
+  useEffect(() => adoptSharedWebPanels(shared), [key]);
+}
+
+/** For tests: forget this window's sharing state. */
+export function resetSharedWebPanelsForTests(): void {
+  pushing = 0;
+  offered = false;
 }
 
 /** The stored list as it is now, including another window's edit whose storage event hasn't arrived yet: base an edit on this, not on a rendered snapshot. */
