@@ -108,11 +108,15 @@ export function createBrowserSeats(deps: BrowserSeatDeps) {
     return work;
   };
 
-  /** The bot's own browser first, then the server Chrome it attaches to: whoever drives that Chrome holds the bot's browser too. */
-  const seatsFor = (session: string, sharedChrome?: string) => [
-    { resource: browserResource(session), quietMs: idleMs, busy: browserBusyText },
-    ...(sharedChrome ? [{ resource: `chrome:${sharedChrome}`, quietMs: Math.max(idleMs, SHARED_CHROME_IDLE_HANDOVER_MS), busy: sharedChromeBusyText }] : []),
-  ];
+  /** The bot's own browser first, then the server Chrome it attaches to: whoever drives that Chrome holds the bot's browser
+   * too, and keeps both for the same quiet time, so neither is handed over without the other. */
+  const seatsFor = (session: string, sharedChrome?: string) => {
+    const sharedQuietMs = Math.max(idleMs, SHARED_CHROME_IDLE_HANDOVER_MS);
+    return [
+      { resource: browserResource(session), quietMs: sharedChrome ? sharedQuietMs : idleMs, busy: browserBusyText },
+      ...(sharedChrome ? [{ resource: `chrome:${sharedChrome}`, quietMs: sharedQuietMs, busy: sharedChromeBusyText }] : []),
+    ];
+  };
 
   return {
     /** Null when this call may go ahead; otherwise what the engine reads instead of the call's result.
