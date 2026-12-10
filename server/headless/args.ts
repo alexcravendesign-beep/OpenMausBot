@@ -152,6 +152,11 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
   "token list": { options: {}, positionals: 0 },
   "token revoke": { options: {}, positionals: 1 },
+  "brain status": { options: {}, positionals: 0 }, "brain search": { options: {}, positionals: 1 }, "brain page": { options: {}, positionals: 1 },
+  "brain history": { options: { path: { type: "string" }, limit: { type: "string" } }, positionals: 0 }, "brain undo": { options: {}, positionals: 1 }, "brain sync": { options: {}, positionals: 0 },
+  "brain set": { options: { on: { type: "boolean" }, off: { type: "boolean" }, remote: { type: "string" }, branch: { type: "string" }, dir: { type: "string" }, "token-env": { type: "string" }, "forget-token": { type: "boolean" }, "sync-minutes": { type: "string" }, "email-domains": { type: "string" } }, positionals: 0 },
+  "pack list": { options: {}, positionals: 0 }, "pack install": { options: { branch: { type: "string" }, "token-env": { type: "string" } }, positionals: 1 },
+  "pack update": { options: { "token-env": { type: "string" } }, positionals: 1 }, "pack answer": { options: { set: { type: "string", multiple: true } }, positionals: 1 },
 };
 
 export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).map((verb) => verb.split(" ")[0]!));
@@ -160,6 +165,7 @@ export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).ma
 export const MUTATING_VERBS: ReadonlySet<string> = new Set([
   "send", "send-channel", "run", "interrupt", "new-bot", "new-channel", "set-model", "edit", "team apply", "engine set", "token create", "token revoke",
   "bots delete", "bots pause", "bots resume", "bots stop", "stop", "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep",
+  "brain undo", "brain sync", "brain set", "pack install", "pack update", "pack answer",
 ]);
 
 export type Flags = Record<string, string | boolean | string[] | undefined>;
@@ -171,7 +177,8 @@ export interface ParsedCommand {
 }
 
 const SUBCOMMANDS = new Map([["team", ["apply", "export"]], ["engine", ["set", "list"]], ["token", ["create", "list", "revoke"]],
-  ["threads", ["list", "clear", "delete", "archive", "unarchive"]], ["computers", ["list", "start", "sleep"]]]);
+  ["threads", ["list", "clear", "delete", "archive", "unarchive"]], ["computers", ["list", "start", "sleep"]],
+  ["brain", ["status", "search", "page", "history", "undo", "sync", "set"]], ["pack", ["list", "install", "update", "answer"]]]);
 /** `bots` alone still lists them, as it always has. */
 const OPTIONAL_SUBCOMMANDS = new Map([["bots", ["list", "get", "delete", "pause", "resume", "stop"]]]);
 

@@ -41,12 +41,12 @@ describe("parseCommand", () => {
 
   it("knows which verbs change something", () => {
     for (const verb of ["send", "run", "interrupt", "team apply", "engine set", "token create", "token revoke", "bots delete", "bots pause", "stop",
-      "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep"]) expect(MUTATING_VERBS.has(verb), verb).toBe(true);
-    for (const verb of ["doctor", "bots", "bots list", "bots get", "status", "whoami", "threads list", "computers list", "wait", "messages", "export", "events", "team export", "engine list"]) {
+      "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep", "brain set", "brain undo", "brain sync", "pack install", "pack update", "pack answer"]) expect(MUTATING_VERBS.has(verb), verb).toBe(true);
+    for (const verb of ["doctor", "bots", "bots list", "bots get", "status", "whoami", "threads list", "computers list", "wait", "messages", "export", "events", "team export", "engine list", "brain status", "brain search", "brain history", "pack list"]) {
       expect(MUTATING_VERBS.has(verb), verb).toBe(false);
     }
-    expect([...HEADLESS_VERBS].sort()).toEqual(["bots", "channels", "computers", "connect", "doctor", "edit", "engine", "events", "export", "interrupt", "login",
-      "logout", "mcp", "messages", "models", "new-bot", "new-channel", "run", "send", "send-channel", "servers", "set-model", "status", "stop", "team",
+    expect([...HEADLESS_VERBS].sort()).toEqual(["bots", "brain", "channels", "computers", "connect", "doctor", "edit", "engine", "events", "export", "interrupt", "login",
+      "logout", "mcp", "messages", "models", "new-bot", "new-channel", "pack", "run", "send", "send-channel", "servers", "set-model", "status", "stop", "team",
       "threads", "token", "use", "wait", "whoami"]);
   });
 

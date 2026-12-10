@@ -33,6 +33,8 @@ export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other age
   openmausbot connect URL --code CODE --out FILE              get a token for a workspace elsewhere
   openmausbot token create NAME --out FILE [--expires 90d]    a token for CI that ends on its date (token list, token revoke ID)
   openmausbot new-bot | new-channel | set-model | edit | mcp
+  openmausbot brain status|search|page|history|undo|sync|set   the team brain and its GitHub sync
+  openmausbot pack list|install|update|answer   install a customer pack: its team, brain pages, skills and tools
 
   Server: --url URL (or OPENMAUSBOT_URL), --port N (or OMB_PORT), else the one you signed in to, else this computer's.
   Token: your openmausbot login, or OPENMAUSBOT_TOKEN or --token-file FILE for scripts. --json prints one JSON document;
