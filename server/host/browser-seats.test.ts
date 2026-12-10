@@ -61,9 +61,11 @@ describe("one bot's browser between its conversations", () => {
     const { seat, resources, state, end } = seats({ idleHandoverMs: 60_000 });
     expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
     expect(await seat.take(C, "video-bot", undefined, "127.0.0.1:9333")).toBe(browserBusyText(20));
-    state.clock += 60_000;
-    await until(() => resources.owns(browserResource("video-bot"), C));
+    state.clock += 120_000;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(resources.owns(browserResource("video-bot"), C), "a Flow render keeps the bot's browser with the Chrome").toBe(false);
     state.clock += SHARED_CHROME_IDLE_HANDOVER_MS;
+    await until(() => resources.owns(browserResource("video-bot"), C));
     await seat.take(C, "video-bot", undefined, "127.0.0.1:9333");
     await until(() => resources.owns("chrome:127.0.0.1:9333", C));
     expect(await seat.take(C, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
