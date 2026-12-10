@@ -26,9 +26,9 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "bo
       if (imported.alreadyAdded) return { section: "", bots: 0 };
       for (const bot of imported.bots) app.announceBot(bot);
       for (const group of imported.groups) app.announceGroup(group);
-      const keyOf = new Map(Object.entries(imported.org?.bots ?? {}).map(([key, id]) => [id, key]));
       const agents = folder.document.package.agents;
-      const agentOf = (bot: BotRecord) => agents.find((agent) => agent.key === keyOf.get(bot.id)) ?? agents.find((agent) => agent.name === bot.name);
+      const agentKeyOf = (bot: BotRecord) => (app.bots().find((candidate) => candidate.id === bot.id) ?? bot).installedPackage?.agentKey;
+      const agentOf = (bot: BotRecord) => agents.find((agent) => agent.key === agentKeyOf(bot)) ?? agents.find((agent) => agent.name === bot.name);
       return {
         section: imported.section, bots: imported.bots.length,
         botIds: imported.bots.map((bot) => { const agent = agentOf(bot); return { id: bot.id, name: bot.name, ...(agent ? { folder: botFolderName(agent.name) } : {}) }; }),
