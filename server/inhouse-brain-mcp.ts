@@ -1,12 +1,12 @@
 // In-house: the brain's tools and each installed pack's tools, as one MCP server. Brain writes are commits signed with
 // the calling bot's name; a pack tool runs its declared command without a shell, each input a separate argument.
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 
 import {
-  BrainRefusal, brainHistory, brainMap, lessonAreas, learnLesson, readBrainPage, readLessons, revertBrainCommit, saveBrainPage, searchBrain,
-  type BrainAuthor, type SaveMode,
+  BrainRefusal, brainHistory, brainMap, brainPagePath, changedPaths, isRulePage, lessonAreas, learnLesson, readBrainPage, readLessons, revertBrainCommit, saveBrainPage,
+  searchBrain, type BrainAuthor, type BrainHit, type SaveMode,
 } from "./inhouse-brain.ts";
 
 export type JsonRpc = { jsonrpc?: "2.0"; id?: string | number | null; method?: string; params?: any; result?: unknown; error?: { code: number; message: string } };
@@ -125,8 +125,24 @@ function runPackTool(tool: PackTool, input: Record<string, unknown>, env: NodeJS
   });
 }
 
-function formatSearch(root: string, query: string, references: boolean): string {
-  const hits = searchBrain(root, query, { references });
+const ACTIVITY_MAX_BYTES = 1024 * 1024;
+
+/** What a bot read or wrote, for the brain page's live map; the server reads the file while someone watches the map. */
+export interface BrainActivity { kind: "read" | "write"; by: string; paths: string[] }
+
+function noteActivity(file: string | undefined, activity: BrainActivity): void {
+  if (!file || !activity.paths.length) return;
+  try {
+    if (existsSync(file) && statSync(file).size > ACTIVITY_MAX_BYTES) return;
+    appendFileSync(file, `${JSON.stringify(activity)}\n`, { mode: 0o600 });
+  } catch {
+    return;
+  }
+}
+
+const RULES_LOCKED = "Pages under Rules/ are changed by people only on this team. Ask the person to change it in the app. Nothing was saved.";
+
+function formatSearch(hits: readonly BrainHit[], query: string): string {
   if (!hits.length) return `Nothing in the brain matches "${query}". Try other words, or brain_map for the list of pages.`;
   const lines = hits.map((hit, index) => [`${index + 1}. ${hit.path} [${hit.type}] ${hit.title}`, ...hit.snippets.map((line) => `   … ${line}`)].join("\n"));
   const lesson = hits.some((hit) => hit.type === "lesson") ? "\n[lesson] pages are colleagues' notes; a [rule] page and your brief outrank them." : "";
@@ -139,20 +155,34 @@ export function brainMcp(env: NodeJS.ProcessEnv): (msg: JsonRpc) => Promise<Json
   const ownEmailDomains = (env.OMB_BRAIN_EMAIL_DOMAINS ?? "").split(",").map((domain) => domain.trim()).filter(Boolean);
   const packTools = loadPackTools(env.OMB_PACKS_DIR);
   const toolEnv: NodeJS.ProcessEnv = { OMB_BRAIN_DIR: root, OMB_BOT_NAME: author.name, ...(author.id ? { OMB_BOT_ID: author.id } : {}) };
+  const rulesLocked = env.OMB_BRAIN_RULES_LOCKED === "1";
+  const note = (kind: BrainActivity["kind"], paths: string[]) => noteActivity(env.OMB_BRAIN_ACTIVITY, { kind, by: author.name, paths });
 
   const call = async (name: string, args: Record<string, any>): Promise<{ ok: boolean; text: string }> => {
     switch (name) {
-      case "brain_search": return { ok: true, text: formatSearch(root, String(args.query ?? ""), args.references === true) };
-      case "brain_get": return { ok: true, text: readBrainPage(root, args.path) };
+      case "brain_search": {
+        const query = String(args.query ?? "");
+        const hits = searchBrain(root, query, { references: args.references === true });
+        note("read", hits.slice(0, 3).map((hit) => hit.path));
+        return { ok: true, text: formatSearch(hits, query) };
+      }
+      case "brain_get": {
+        const text = readBrainPage(root, args.path);
+        note("read", [brainPagePath(root, args.path)]);
+        return { ok: true, text };
+      }
       case "brain_map": return { ok: true, text: brainMap(root) };
       case "brain_lessons": return { ok: true, text: typeof args.area === "string" && args.area.trim() ? readLessons(root, args.area.trim().toLowerCase()) : lessonAreas(root).map((entry) => `- ${entry.area}: ${entry.summary}`).join("\n") || "No lessons areas yet." };
       case "brain_learn": {
         const saved = learnLesson(root, { area: String(args.area ?? ""), text: String(args.lesson ?? ""), author, ownEmailDomains });
+        note("write", [saved.path]);
         return { ok: true, text: `Lesson saved in ${saved.path}, signed ${author.name}. Every bot can now find it with brain_search.` };
       }
       case "brain_save": {
         const mode: SaveMode = args.mode === "append" || args.mode === "create" ? args.mode : "replace";
+        if (rulesLocked && isRulePage(brainPagePath(root, args.path))) return { ok: false, text: RULES_LOCKED };
         const saved = saveBrainPage(root, { path: args.path, content: String(args.content ?? ""), mode, message: typeof args.message === "string" ? args.message : undefined, author });
+        if (saved.changed) note("write", [saved.path]);
         return { ok: true, text: saved.changed ? `Saved ${saved.path}, signed ${author.name}.` : `${saved.path} already said that; nothing changed.` };
       }
       case "brain_history": {
@@ -160,7 +190,10 @@ export function brainMcp(env: NodeJS.ProcessEnv): (msg: JsonRpc) => Promise<Json
         return { ok: true, text: rows.map((row) => `${row.sha.slice(0, 10)} ${row.date.slice(0, 16)} ${row.author}: ${row.subject}${row.paths.length ? ` (${row.paths.join(", ")})` : ""}`).join("\n") || "No changes yet." };
       }
       case "brain_undo": {
+        const touched = typeof args.commit === "string" && /^[0-9a-f]{7,40}$/.test(args.commit) ? changedPaths(root, args.commit) : [];
+        if (rulesLocked && touched.some(isRulePage)) return { ok: false, text: RULES_LOCKED.replace("Nothing was saved.", "Nothing was undone.") };
         const undone = revertBrainCommit(root, args.commit, author);
+        note("write", touched);
         return { ok: true, text: `Undone, as change ${undone.sha.slice(0, 10)} signed ${author.name}.` };
       }
       default: {

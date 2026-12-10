@@ -43,7 +43,7 @@ Installing again updates: new pages and skills arrive, a page or skill changed o
 reported, a team already added is not added again.
 
     openmausbot pack install SOURCE [--branch B] [--token-env NAME]
-    openmausbot pack update ID | list | answer ID --set QUESTION=TEXT
+    openmausbot pack update ID | remove ID | list | answer ID --set QUESTION=TEXT
 
 ## Flow through a signed-in Chrome
 Start Chrome on the server with its own profile folder and `--remote-debugging-port=9333`, sign in to Google Flow in

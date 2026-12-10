@@ -2,17 +2,22 @@ import { z } from "zod";
 
 /** In-house: config.json `brain`, the team brain. `dir` defaults to <data>/brain; `remote` is a git address (a private
  * GitHub repository, say) and `token` the HTTPS token that reaches it, write-only; `syncMinutes` how often both copies
- * are brought level; `emailDomains` the company's own domains a lesson may name; `recall` off keeps brain pages out of
- * auto-recall. */
+ * are brought level, 0 for never; `emailDomains` the company's own domains a lesson may name; `recall` off keeps brain
+ * pages out of auto-recall; `promptOff` the bot ids whose prompt leaves out the always-loaded block; `alwaysPages` the
+ * pages in that block, in place of the hard rules and every page marked `always: true`; `rulesPeopleOnly` keeps bots'
+ * brain tools from changing anything under Rules/. */
 export const brainConfigSchema = z.object({
   enabled: z.boolean().optional(),
   dir: z.string().trim().max(1024).optional(),
   remote: z.string().trim().max(2048).optional(),
   branch: z.string().trim().max(100).optional(),
   token: z.string().trim().max(1024).optional(),
-  syncMinutes: z.number().int().min(1).max(1440).optional(),
+  syncMinutes: z.number().int().min(0).max(1440).optional(),
   emailDomains: z.array(z.string().trim().min(1).max(253)).max(20).optional(),
   recall: z.boolean().optional(),
+  promptOff: z.array(z.string().trim().min(1).max(100)).max(500).optional(),
+  alwaysPages: z.array(z.string().trim().min(1).max(300)).max(100).optional(),
+  rulesPeopleOnly: z.boolean().optional(),
 });
 
 export type BrainConfig = z.output<typeof brainConfigSchema>;
