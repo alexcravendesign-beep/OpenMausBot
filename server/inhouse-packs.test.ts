@@ -191,6 +191,18 @@ describe("packs", () => {
     expect(calls.cdpUrls).toEqual({ flow: "http://127.0.0.1:9444" });
   });
 
+  it("installs a pack whose browser profile waits on an unanswered question, and points it once answered", async () => {
+    const { call, calls } = setup();
+    const installed = await call("POST", "/api/packs/install", { source: pack({
+      browserProfiles: [{ id: "flow", name: "Flow Chrome", cdpUrl: "http://{CDP_HOST}:9333" }],
+      questions: [{ id: "cdp-host", question: "Which host?", env: "CDP_HOST" }],
+    }) });
+    expect(installed!.status).toBe(201);
+    expect(calls.cdpUrls).toEqual({});
+    await call("POST", "/api/packs/cooling/answers", { answers: { "cdp-host": "10.0.0.5" } });
+    expect(calls.cdpUrls).toEqual({ flow: "http://10.0.0.5:9333" });
+  });
+
   it("installs the team, brain pages, skills, tools, browser profiles and rules a pack brings", async () => {
     const { call, calls, brain, brainDir, dataDir } = setup();
     const installed = await call("POST", "/api/packs/install", { source: pack() });

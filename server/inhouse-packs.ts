@@ -521,7 +521,9 @@ export function createPacks(deps: PackDeps) {
     const owned = (manifest.browserProfiles ?? []).filter((profile) => profile.cdpUrl && state.browserProfiles?.includes(profile.id));
     if (!owned.length || !deps.setBrowserCdpUrls) return;
     const { env } = await runSpecFor(id, manifest, state), places = placesOf(id, state.pack);
-    deps.setBrowserCdpUrls(Object.fromEntries(owned.map((profile) => [profile.id, expand(profile.cdpUrl!, places, env)])));
+        const answered = (value: string) => [...value.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].every(([, key]) => Boolean(places[key as keyof typeof places] ?? env[key!]));
+    const ready = owned.filter((profile) => answered(profile.cdpUrl!));
+    if (ready.length) deps.setBrowserCdpUrls(Object.fromEntries(ready.map((profile) => [profile.id, expand(profile.cdpUrl!, places, env)])));
   };
 
   const runSpecFor = async (id: string, manifest: PackManifest, state: PackState): Promise<RunSpec> => {
