@@ -66,7 +66,7 @@ const pageWrite = z.object({ path: z.string().max(300), content: z.string().max(
 
 export function createInhouseBrain(deps: InhouseBrainDeps) {
   const packsDir = join(deps.dataDir, "packs");
-  let ready: { dir: string } | { error: string; at: number } | null = null;
+  let ready: { dir: string } | { error: string; at: number; tried: string } | null = null;
   let clone: { dir: string; remote: string; branch: string; done: Promise<void> } | null = null;
   let syncing: Promise<BrainSyncResult> | null = null;
   let lastSync: (BrainSyncResult & { at: string }) | null = null;
@@ -146,8 +146,10 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     }
   };
 
-  const failed = (error: unknown): null => {
-    ready = { error: error instanceof Error ? error.message : String(error), at: Date.now() };
+  const triedWith = (chosen: BrainSettings) => JSON.stringify([chosen.dir, chosen.remote, chosen.branch, chosen.token]);
+
+  const failed = (error: unknown, tried = triedWith(settings())): null => {
+    ready = { error: error instanceof Error ? error.message : String(error), at: Date.now(), tried };
     deps.log?.(`brain: ${ready.error}`);
     return null;
   };
@@ -158,7 +160,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     if (!now.enabled) return null;
     if (ready && "dir" in ready && ready.dir === now.dir) return now.dir;
     if (clone) return null;
-    if (ready && "error" in ready && Date.now() - ready.at < 60_000) return null;
+    if (ready && "error" in ready && ready.tried === triedWith(now) && Date.now() - ready.at < 60_000) return null;
     try {
       const empty = !existsSync(now.dir) || readdirSync(now.dir).length === 0;
       if (empty && now.remote) {
@@ -175,7 +177,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
           ready = null;
         }, (error: unknown) => {
           clone = null;
-          if (stillChosen()) failed(error);
+          if (stillChosen()) failed(error, triedWith(now));
         });
         clone = started;
         return null;
