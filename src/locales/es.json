@@ -1762,6 +1762,7 @@
   "sidebar.teamImportedMany": "{count} bots añadidos · se conservan los bots y chats existentes",
   "sidebar.connectionsToFinish": "Conexiones por terminar en Apps → Servidores MCP: {count}",
   "sidebar.presetsImported": "Bots preajustados añadidos a Bot nuevo: {count}",
+  "sidebar.nav.brain": "Cerebro",
   "sidebar.nav.teamMap": "Mapa del equipo",
   "sidebar.nav.automations": "Automatizaciones",
   "sidebar.nav.connectedApps": "Apps conectadas",

@@ -1469,6 +1469,7 @@
   "sidebar.teamImportedMany": "Đã thêm {count} bot · giữ lại bot và cuộc trò chuyện hiện có",
   "sidebar.connectionsToFinish": "Kết nối cần hoàn tất trong Ứng dụng → Máy chủ MCP: {count}",
   "sidebar.presetsImported": "Bot tạo sẵn đã thêm vào Bot mới: {count}",
+  "sidebar.nav.brain": "Bộ não",
   "sidebar.nav.teamMap": "Sơ đồ team",
   "sidebar.nav.automations": "Tự động hóa",
   "sidebar.nav.connectedApps": "Ứng dụng đã kết nối",

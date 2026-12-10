@@ -2623,6 +2623,7 @@
   "sidebar.teamImportedMany": "{count} bot aggiunti · bot e chat esistenti conservati",
   "sidebar.connectionsToFinish": "Connessioni da completare in App → Server MCP: {count}",
   "sidebar.presetsImported": "Bot predefiniti aggiunti a Nuovo bot: {count}",
+  "sidebar.nav.brain": "Cervello",
   "sidebar.nav.teamMap": "Mappa del team",
   "sidebar.menu.createTeam": "Crea un team",
   "sidebar.menu.role.owner": "Proprietario",

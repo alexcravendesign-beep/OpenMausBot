@@ -2560,6 +2560,7 @@
   "sidebar.teamImportedMany": "{count} bots adicionados · os bots e as conversas atuais foram mantidos",
   "sidebar.connectionsToFinish": "Conexões a concluir em Apps → Servidores MCP: {count}",
   "sidebar.presetsImported": "Bots predefinidos adicionados a “Novo bot”: {count}",
+  "sidebar.nav.brain": "Cérebro",
   "sidebar.nav.teamMap": "Mapa da equipe",
   "sidebar.menu.createTeam": "Criar uma equipe",
   "sidebar.menu.role.owner": "Proprietário",

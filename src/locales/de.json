@@ -1065,6 +1065,7 @@
   "sidebar.teamImportedOne": "1 Bot hinzugefügt · vorhandene Bots und Chats bleiben",
   "sidebar.teamImportedMany": "{count} Bots hinzugefügt · vorhandene Bots und Chats bleiben",
   "sidebar.connectionsToFinish": "Offene Verbindungen unter Apps → MCP servers: {count}",
+  "sidebar.nav.brain": "Gehirn",
   "sidebar.nav.teamMap": "Teamkarte",
   "sidebar.nav.automations": "Automatisierungen",
   "sidebar.nav.connectedApps": "Verbundene Apps",

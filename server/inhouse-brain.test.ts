@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  BrainRefusal, brainHistory, brainPagePath, brainRecall, brainRules, ensureBrain, learnLesson, readBrainPage, revertBrainCommit, saveBrainPage, searchBrain,
+  BrainRefusal, brainGraph, brainHistory, brainPagePath, brainRecall, brainRules, ensureBrain, learnLesson, readBrainPage, revertBrainCommit, saveBrainPage, searchBrain,
 } from "./inhouse-brain.ts";
 import { brainMcp, loadPackTools, packToolArgv } from "./inhouse-brain-mcp.ts";
 import { checkRemoteUrl, cloneBrain, remoteEnv, syncBrain } from "./inhouse-brain-sync.ts";
@@ -94,6 +94,19 @@ describe("the brain", () => {
     gitOut(root, "add", "Brands/fridgesmart.md");
     expect(() => revertBrainCommit(root, change.sha, ALEX)).toThrow(/staged changes/);
     expect(brainHistory(root, { limit: 1 })[0]!.sha).toBe(change.sha);
+  });
+
+  it("maps the pages and the wikilinks and Markdown links between them", () => {
+    const root = brain();
+    saveBrainPage(root, { path: "Company/about.md", content: "# About\n\nSee [[fridgesmart]], [[Rules/hard-rules|the rules]], [blogs](../Lessons/blogs.md) and [[nowhere]].\n", author: ALEX });
+    const graph = brainGraph(root);
+    expect(graph.pages.map((page) => page.path)).toContain("Company/about.md");
+    expect(graph.links).toEqual(expect.arrayContaining([
+      { from: "Company/about.md", to: "Brands/fridgesmart.md" },
+      { from: "Company/about.md", to: "Rules/hard-rules.md" },
+      { from: "Company/about.md", to: "Lessons/blogs.md" },
+    ]));
+    expect(graph.links.filter((link) => link.from === "Company/about.md")).toHaveLength(3);
   });
 
   it("recalls only pages that match two or more of the message's words", () => {

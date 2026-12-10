@@ -944,6 +944,7 @@
   "sidebar.teamImportedOne": "1 бота додано · наявні боти й чати збережено",
   "sidebar.teamImportedMany": "{count} ботів додано · наявні боти й чати збережено",
   "sidebar.connectionsToFinish": "Підключення, які треба завершити в «Застосунки → MCP servers»: {count}",
+  "sidebar.nav.brain": "Мозок",
   "sidebar.nav.teamMap": "Мапа команди",
   "sidebar.nav.automations": "Автоматизації",
   "sidebar.nav.connectedApps": "Підключені застосунки",

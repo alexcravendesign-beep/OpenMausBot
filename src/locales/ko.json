@@ -2067,6 +2067,7 @@
   "sidebar.teamImportedMany": "봇 {count}개 추가됨 · 기존 봇과 채팅은 유지",
   "sidebar.connectionsToFinish": "앱 → MCP 서버에서 마무리할 연결: {count}개",
   "sidebar.presetsImported": "새 봇에 추가된 프리셋 봇: {count}개",
+  "sidebar.nav.brain": "두뇌",
   "sidebar.nav.teamMap": "팀 맵",
   "sidebar.nav.automations": "자동화",
   "sidebar.nav.connectedApps": "연결된 앱",

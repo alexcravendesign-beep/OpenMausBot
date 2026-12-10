@@ -2,7 +2,7 @@
 // signed with the writing bot's name, which is the record and the undo: bots may change any page, the rules included.
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, posix } from "node:path";
 
 import { redactSecretsInText } from "../shared/redact.ts";
 import { augmentedPath } from "./env-path.ts";
@@ -208,6 +208,43 @@ export function readBrainPage(root: string, path: unknown): string {
 }
 
 /** MAP.md when the brain has one, else every page by folder with its summary. */
+export interface BrainGraph {
+  pages: Array<Pick<BrainPage, "path" | "type" | "title" | "summary" | "tags" | "always">>;
+  links: Array<{ from: string; to: string }>;
+}
+
+const PAGE_LINK = /\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g;
+
+/** Obsidian resolves a [[wikilink]] by path, or by file name when that name is unique. */
+export function brainGraph(root: string): BrainGraph {
+  const pages = brainPages(root);
+  const byPath = new Map(pages.map((page) => [page.path.toLowerCase(), page.path]));
+  const byName = new Map<string, string | null>();
+  for (const page of pages) {
+    const name = posix.basename(page.path.toLowerCase(), ".md");
+    byName.set(name, byName.has(name) ? null : page.path);
+  }
+  const resolve = (from: string, wiki: string | undefined, file: string | undefined): string | null => {
+    let raw = (wiki ?? file ?? "").trim();
+    try { raw = decodeURIComponent(raw); } catch { /* kept as written */ }
+    const lower = raw.toLowerCase().replace(/^\.\//, "");
+    const asPage = lower.endsWith(".md") ? lower : `${lower}.md`;
+    if (file) {
+      const near = byPath.get(posix.normalize(posix.join(posix.dirname(from.toLowerCase()), lower)));
+      if (near) return near;
+    }
+    return byPath.get(posix.normalize(asPage).replace(/^\/+/, "")) ?? byName.get(posix.basename(asPage, ".md")) ?? null;
+  };
+  const links = new Map<string, { from: string; to: string }>();
+  for (const page of pages) {
+    for (const match of page.text.matchAll(PAGE_LINK)) {
+      const to = resolve(page.path, match[1], match[2]);
+      if (to && to !== page.path) links.set(`${page.path}\n${to}`, { from: page.path, to });
+    }
+  }
+  return { pages: pages.map(({ path, type, title, summary, tags, always }) => ({ path, type, title, summary, tags, always })), links: [...links.values()] };
+}
+
 export function brainMap(root: string, maxBytes = 16_000): string {
   const map = join(root, "MAP.md");
   if (existsSync(map)) return readFileSync(map, "utf8").slice(0, maxBytes);

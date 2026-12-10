@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import type { McpServerSpec } from "./contracts.ts";
 import {
-  BrainRefusal, brainHistory, brainPages, brainRecall, brainRules, ensureBrain, readBrainPage, revertBrainCommit, saveBrainPage, searchBrain,
+  BrainRefusal, brainGraph, brainHistory, brainPages, brainRecall, brainRules, ensureBrain, readBrainPage, revertBrainCommit, saveBrainPage, searchBrain,
 } from "./inhouse-brain.ts";
 import { brainConfigSchema, type BrainConfig } from "./inhouse-brain-config.ts";
 import { checkBranch, checkRemoteUrl, cloneBrain, syncBrain, type BrainSyncResult } from "./inhouse-brain-sync.ts";
@@ -233,6 +233,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
       if (!dir) return json(res, 409, { error: ready ? notReady() : "The team brain is off. Turn it on in its settings first." });
       const author = { name: deps.personName(auth) || "person" };
       if (method === "GET" && path === "/api/brain/search") return json(res, 200, { hits: searchBrain(dir, url.searchParams.get("q") ?? "", { limit: 20 }) });
+      if (method === "GET" && path === "/api/brain/graph") return json(res, 200, brainGraph(dir));
       if (method === "GET" && path === "/api/brain/page") return json(res, 200, { path: url.searchParams.get("path"), content: readBrainPage(dir, url.searchParams.get("path")) });
       if (method === "PUT" && path === "/api/brain/page") {
         const parsed = pageWrite.safeParse(await readBody(req, 512 * 1024));
