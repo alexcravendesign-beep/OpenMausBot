@@ -18,6 +18,7 @@ describe("parseCommand", () => {
     });
     expect(parseCommand(["wait", "--bot", "b1", "--task", "t1", "--timeout", "30"])).toMatchObject({ verb: "wait", flags: { bot: "b1", task: "t1", timeout: "30" } });
     expect(parseCommand(["send", "Mira", "-"])).toMatchObject({ positionals: ["Mira", "-"] });
+    expect(parseCommand(["pack", "remove", "craven-cooling"])).toMatchObject({ verb: "pack remove", positionals: ["craven-cooling"] });
     expect(parseCommand(["events", "--thread", "a", "--thread", "b"]).flags.thread).toEqual(["a", "b"]);
     expect(parseCommand(["send", "Mira", "--", "--not-a-flag"]).positionals).toEqual(["Mira", "--not-a-flag"]);
   });

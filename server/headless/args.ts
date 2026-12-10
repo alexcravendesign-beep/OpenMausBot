@@ -178,7 +178,7 @@ export interface ParsedCommand {
 
 const SUBCOMMANDS = new Map([["team", ["apply", "export"]], ["engine", ["set", "list"]], ["token", ["create", "list", "revoke"]],
   ["threads", ["list", "clear", "delete", "archive", "unarchive"]], ["computers", ["list", "start", "sleep"]],
-  ["brain", ["status", "search", "page", "history", "undo", "sync", "set"]], ["pack", ["list", "install", "update", "answer"]]]);
+  ["brain", ["status", "search", "page", "history", "undo", "sync", "set"]], ["pack", ["list", "install", "update", "answer", "remove"]]]);
 /** `bots` alone still lists them, as it always has. */
 const OPTIONAL_SUBCOMMANDS = new Map([["bots", ["list", "get", "delete", "pause", "resume", "stop"]]]);
 
