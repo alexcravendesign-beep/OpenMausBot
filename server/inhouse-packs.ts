@@ -12,7 +12,8 @@ import { readShareFolder, type ShareFolder } from "../shared/share-folder.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { BrainRefusal, brainPagePath, commitPaths, isBrainScaffold, saveBrainPage, withBrainLock, type BrainAuthor } from "./inhouse-brain.ts";
 import { loadPackTools } from "./inhouse-brain-mcp.ts";
-import { checkBranch, cloneBrain } from "./inhouse-brain-sync.ts";
+import type { PackToken } from "./inhouse-brain-config.ts";
+import { checkBranch, cloneBrain, isAccessRefusal, remoteRefusal } from "./inhouse-brain-sync.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
 import { readFolderFromDisk } from "./share.ts";
@@ -116,10 +117,18 @@ export interface PackDeps {
   skillsRoot: string;
   mayManage(auth: RequestAuth): boolean;
   personName(auth: RequestAuth): string;
+  /** Pack tokens live with the brain's own token in config.json; `brain` is the brain's remote and token, for reuse. */
+  tokens: {
+    get(id: string): PackToken | undefined;
+    set(id: string, entry: PackToken | null): void;
+    brain(): { remote: string | null; token: string | null };
+  };
 }
 
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const isLocalSource = (source: string) => isAbsolute(source) && !source.startsWith("//");
+const hostOf = (source: string): string | null => { try { return /^https:\/\//i.test(source) ? new URL(source).host.toLowerCase() : null; } catch { return null; } };
+const refusedBy = (source: string) => hostOf(source) ?? "The repo";
 
 /** Regular files under `dir`, by path relative to it; links and oversized files are left out. */
 function filesUnder(dir: string, limit = SEED_MAX_FILES): string[] {
@@ -185,14 +194,22 @@ export function createPacks(deps: PackDeps) {
   };
   const writeState = (state: PackState) => { mkdirSync(stateDir, { recursive: true }); writeFileAtomic(statePath(state.id), JSON.stringify(state, null, 2), { mode: 0o600 }); };
 
-  const stage = async (source: string, branch: string | undefined, token: string | undefined): Promise<string> => {
+  const stage = async (source: string, branch: string | undefined, token: string | undefined, saved: boolean): Promise<string> => {
     mkdirSync(packsDir, { recursive: true });
     const staged = join(packsDir, `.incoming-${randomBytes(6).toString("hex")}`);
     if (isLocalSource(source)) {
       if (!existsSync(source) || !lstatSync(source).isDirectory()) throw new BrainRefusal(`${source} is not a folder.`);
       cpSync(source, staged, { recursive: true, verbatimSymlinks: true, filter: (from) => !SKIPPED_DIRS.has(from.split(sep).pop() ?? "") });
     } else {
-      await cloneBrain(staged, { url: source, branch: branch ?? "main", token });
+      try {
+        await cloneBrain(staged, { url: source, branch: branch ?? "main", token });
+      } catch (error) {
+        rmSync(staged, { recursive: true, force: true });
+        if (!(error instanceof BrainRefusal) || !isAccessRefusal(error.message)) throw error;
+        throw new BrainRefusal(!token ? `${source} needs a token. Add a read-only token for this repo.`
+          : saved ? `${refusedBy(source)} refused the pack's saved token: it has expired or lost access to ${source}. Replace it in Brain settings, under Packs.`
+          : `${refusedBy(source)} refused that token: it has expired or has no access to ${source}.`);
+      }
     }
     return staged;
   };
@@ -318,10 +335,21 @@ export function createPacks(deps: PackDeps) {
     }
   };
 
+  const savedTokenFor = (source: string): string | undefined => {
+    if (isLocalSource(source) || !existsSync(stateDir)) return undefined;
+    for (const file of readdirSync(stateDir)) {
+      const state = file.endsWith(".json") ? readState(file.slice(0, -5)) : null;
+      const saved = state?.source === source ? deps.tokens.get(state.id) : undefined;
+      if (saved?.repo === source) return saved.token;
+    }
+    return undefined;
+  };
+
   const install = async (input: { source: string; branch?: string; token?: string }): Promise<PackReport> => {
     const source = input.source.trim();
     const branch = input.branch ? checkBranch(input.branch) : undefined;
-    const staged = await stage(source, branch, input.token);
+    const saved = input.token ? undefined : savedTokenFor(source);
+    const staged = await stage(source, branch, input.token ?? saved, saved !== undefined);
     let manifest: PackManifest;
     try {
       manifest = readPackManifest(staged);
@@ -333,6 +361,8 @@ export function createPacks(deps: PackDeps) {
     rmSync(packDir, { recursive: true, force: true });
     renameSync(staged, packDir);
     const previous = readState(manifest.id);
+    if (input.token && !isLocalSource(source)) deps.tokens.set(manifest.id, { repo: source, token: input.token });
+    else if (deps.tokens.get(manifest.id) && deps.tokens.get(manifest.id)!.repo !== source) deps.tokens.set(manifest.id, null);
     const state: PackState = {
       brainFiles: {}, skills: {}, ...previous,
       id: manifest.id, source, ...(branch ? { branch } : {}), ...(manifest.version ? { version: manifest.version } : {}), installedAt: new Date().toISOString(),
@@ -375,6 +405,14 @@ export function createPacks(deps: PackDeps) {
     return report;
   };
 
+  const tokenState = (id: string, source: string) => {
+    const remote = !isLocalSource(source);
+    const hasToken = remote && deps.tokens.get(id)?.repo === source;
+    const brain = deps.tokens.brain();
+    const offerBrainToken = remote && !hasToken && Boolean(brain.token) && hostOf(source) !== null && hostOf(brain.remote ?? "") === hostOf(source);
+    return { remote, hasToken, offerBrainToken };
+  };
+
   const list = () => {
     if (!existsSync(stateDir)) return [];
     const tools = loadPackTools(packsDir);
@@ -385,7 +423,7 @@ export function createPacks(deps: PackDeps) {
       try { manifest = readPackManifest(join(packsDir, state.id)); } catch { /* listed without its manifest */ }
       return [{
         id: state.id, name: manifest?.name ?? state.id, version: state.version ?? null, description: manifest?.description ?? "",
-        source: state.source, installedAt: state.installedAt, teams: Object.entries(state.teams ?? {}).map(([path, team]) => ({ path, ...team })),
+        source: state.source, ...tokenState(state.id, state.source), installedAt: state.installedAt, teams: Object.entries(state.teams ?? {}).map(([path, team]) => ({ path, ...team })),
         tools: tools.filter((tool) => tool.pack === state.id).map((tool) => tool.name),
         questions: (manifest?.questions ?? []).map((question) => ({ ...question, answer: state.answers?.[question.id] ?? "" })),
       }];
@@ -397,6 +435,7 @@ export function createPacks(deps: PackDeps) {
     if (!readState(id)) return false;
     rmSync(join(packsDir, id), { recursive: true, force: true });
     rmSync(statePath(id), { force: true });
+    if (deps.tokens.get(id)) deps.tokens.set(id, null);
     return true;
   };
 
@@ -416,7 +455,33 @@ export function createPacks(deps: PackDeps) {
 
   const installBody = z.object({ source: z.string().trim().min(1).max(2048), branch: z.string().trim().max(100).optional(), token: z.string().trim().max(1024).optional() }).strict();
   const updateBody = z.object({ token: z.string().trim().max(1024).optional() }).strict();
+  const tokenBody = z.union([z.object({ token: z.string().trim().min(1).max(1024) }).strict(), z.object({ useBrainToken: z.literal(true) }).strict()]);
   const answersBody = z.object({ answers: z.record(z.string(), z.string().max(4000)) }).strict();
+
+  /** Checks a token against the pack's repo before keeping it, so Settings never shows "token saved" for one that cannot read it. */
+  const setToken = async (id: string, body: unknown): Promise<[number, unknown]> => {
+    const state = readState(id);
+    if (!state) return [404, { error: "That pack is not installed." }];
+    if (body === null) {
+      deps.tokens.set(id, null);
+      return [200, { id, hasToken: false }];
+    }
+    if (isLocalSource(state.source)) return [400, { error: "A pack from a folder needs no token." }];
+    const parsed = tokenBody.safeParse(body);
+    if (!parsed.success) return [400, { error: "Give a token, or ask to use the brain's token." }];
+    const reuse = "useBrainToken" in parsed.data;
+    const token = reuse ? deps.tokens.brain().token : (parsed.data as { token: string }).token;
+    if (!token) return [400, { error: "The brain has no token saved." }];
+    mkdirSync(packsDir, { recursive: true });
+    const why = await remoteRefusal(packsDir, state.source, token);
+    if (why) {
+      return [400, { error: !isAccessRefusal(why) ? `${state.source} could not be reached: ${why}`
+        : reuse ? `The brain's token cannot read ${state.source}. Add a read-only token for this repo.`
+        : `${refusedBy(state.source)} refused that token: it has expired or has no access to ${state.source}.` }];
+    }
+    deps.tokens.set(id, { repo: state.source, token });
+    return [200, { id, hasToken: true }];
+  };
 
   const routes: RouteHandler = async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/packs" && !path.startsWith("/api/packs/")) return PASS;
@@ -430,6 +495,11 @@ export function createPacks(deps: PackDeps) {
       }
       const own = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})$/.exec(path);
       if (method === "DELETE" && own) return remove(own[1]!) ? json(res, 200, { removed: own[1] }) : json(res, 404, { error: "That pack is not installed." });
+      const tokenPath = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})\/token$/.exec(path);
+      if (tokenPath && (method === "PUT" || method === "DELETE")) {
+        const [status, body] = await setToken(tokenPath[1]!, method === "DELETE" ? null : await readBody(req) ?? {});
+        return json(res, status, body);
+      }
       const match = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})\/(update|answers)$/.exec(path);
       if (method === "POST" && match?.[2] === "update") {
         const state = readState(match[1]!);
