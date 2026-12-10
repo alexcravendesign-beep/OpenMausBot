@@ -838,25 +838,7 @@ export function onConfigSaved(listener: (before: JsonObject, after: JsonObject) 
 }
 
 /** Secrets are never echoed back; callers report configured-or-not only. */
-type SaveSectionOverrides = Pick<ConfigPatch, "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">;
-/** In-house: points My Chrome profiles at a Chrome already running on this server, a field saveConfig never takes from a patch. */
-export function setBrowserProfileCdpUrls(cdpUrls: Readonly<Record<string, string>>): void {
-  const p = join(DATA_DIR, "config.json");
-  const read = readConfigFile(p);
-  if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p);
-  if (read.state !== "ok") return;
-  const before = structuredClone(read.value);
-  const profiles = storedBrowserProfilesSchema.parse(read.value.browserProfiles ?? []).map((profile) =>
-    profile.browser === "chrome" && cdpUrls[profile.id] ? { ...profile, cdpUrl: cdpUrls[profile.id] } : profile);
-  const disk: JsonObject = { ...read.value, browserProfiles: legacyBrowserProfilesSchema.parse(profiles) as unknown as JsonValue };
-  if (!writeConfigBackup(p, read.text)) throw configBackupRefusal(p);
-  writeFileAtomic(p, JSON.stringify(disk, null, 2), { mode: 0o600 });
-  storedConfig.forget();
-  for (const listener of configSaveListeners) {
-    try { listener(before, disk); } catch (error) { console.warn(`config: a save listener failed: ${error instanceof Error ? error.message : String(error)}`); }
-  }
-}
-
+type SaveSectionOverrides = Pick<ConfigPatch, "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">; export function setBrowserProfileCdpUrls(cdpUrls: Readonly<Record<string, string>>): void { const p = join(DATA_DIR, "config.json"), read = readConfigFile(p); if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p); if (read.state !== "ok") return; const before = structuredClone(read.value), profiles = storedBrowserProfilesSchema.parse(read.value.browserProfiles ?? []).map((profile) => (profile.browser === "chrome" && cdpUrls[profile.id] ? { ...profile, cdpUrl: cdpUrls[profile.id] } : profile)), disk: JsonObject = { ...read.value, browserProfiles: legacyBrowserProfilesSchema.parse(profiles) as unknown as JsonValue }; if (!writeConfigBackup(p, read.text)) throw configBackupRefusal(p); writeFileAtomic(p, JSON.stringify(disk, null, 2), { mode: 0o600 }); storedConfig.forget(); for (const listener of configSaveListeners) { try { listener(before, disk); } catch (error) { console.warn(`config: a save listener failed: ${error instanceof Error ? error.message : String(error)}`); } } } // in-house: My Chrome profiles' cdpUrl, which saveConfig never takes from a patch
 export function saveConfig(
   patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
   options: { replaceInstances?: boolean } = {},

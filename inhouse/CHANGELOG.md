@@ -2,6 +2,28 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-10 — the team brain and customer packs, native to the app
+
+What: (1) the brain (`server/inhouse-brain*.ts`): a git repo of Markdown pages in the data folder, with search, lessons,
+page edits, history and undo, every change a commit in the bot's or person's name; GitHub (or any git remote) sync
+with the token sent as a header; the hard rules read live into every prompt; the best-matching passages in
+auto-recall; the `brain` MCP server (eight tools) on every engine that starts MCP servers; owner routes and
+`openmausbot brain …`. (2) packs (`server/inhouse-packs*.ts`): `openmausbot pack install|update|list|answer` installs a
+folder or git repo with a `pack.json`: team packages or template folders, brain pages, shared skills, tools (exposed
+to bots through the brain MCP server), Chrome profiles with a CDP address and the bots that use them, every-bot rules,
+company email domains and setup questions. Updating keeps every page and skill changed on the install. Guide:
+`inhouse/BRAIN-AND-PACKS.md`. The Craven pack is `craven-brain`'s `inhouse-beta` branch.
+Why: Nick, 10 Dec 2026: "I want to be able to take it and install it for another customer, and give them the same
+kind of system for their niche", "it can be configured to work with GitHub as well, like the Brain does currently",
+and for Flow, "the simplest thing would be to change the bot's browser to Chrome and then log in with the profile".
+Bots may change the hard rules with no approval; git is the record (Nick: "Every brain change is already a git commit
+with the bot's name on it").
+Core files touched: 7 (+36/-18): `server/index.ts` (wiring, no growth), `server/config.ts` (`brain` schema, a Chrome
+profile's `cdpUrl` setter), `server/headless/{main,args}.ts`, `server/cli-usage.ts`, `scripts/bundle-server.mjs`.
+Verify: `server/inhouse-brain.test.ts`, `server/inhouse-brain-host.test.ts`, `server/inhouse-packs.test.ts`; in a fixture
+from `control-omb.ts launch`, `pack install <craven-brain checkout>` adds 13 bots, the Flow profile on Explainer
+Videos and Google Designer, `brand_package` and the brain pages, and the bots' prompts carry the hard rules.
+
 ## 2026-12-10 — tests: test servers keep upstream wording, see no machine CLIs, and count weeks over a clock change
 
 What: (1) `verificationServerEnvironment` in `scripts/control-omb.ts` passes `OMB_SURFACE_STRICT` and
