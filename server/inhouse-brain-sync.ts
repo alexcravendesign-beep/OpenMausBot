@@ -1,6 +1,6 @@
 // In-house: the brain's copy off this machine, a git remote such as a private GitHub repository. A token never goes on
 // argv or into the repository's config: it reaches git as an HTTP header through GIT_CONFIG_* for that one call.
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { BrainRefusal, git, gitAsync, withBrainLockAsync } from "./inhouse-brain.ts";
@@ -74,12 +74,20 @@ export async function cloneBrain(root: string, remote: BrainRemote): Promise<voi
     }
     if (existsSync(root)) {
       if (readdirSync(root).length) throw new BrainRefusal(`${root} gained files while the brain was being copied; it was left as it is.`);
-      rmSync(root, { recursive: true });
+      try { rmSync(root, { recursive: true }); } catch { return copyCloneInto(unfinished, root); }
     }
     renameSync(unfinished, root);
   } finally {
     rmSync(unfinished, { recursive: true, force: true });
   }
+}
+
+/** For a `root` the OS will not remove, such as a mount point: `.git` arrives last, in one rename, so a copy cut short is never taken for the brain. */
+function copyCloneInto(clone: string, root: string): void {
+  for (const name of readdirSync(clone)) if (name !== ".git") cpSync(join(clone, name), join(root, name), { recursive: true, verbatimSymlinks: true });
+  const incoming = join(root, `.git.incoming-${process.pid}`);
+  cpSync(join(clone, ".git"), incoming, { recursive: true, verbatimSymlinks: true });
+  renameSync(incoming, join(root, ".git"));
 }
 
 /** git leaves `<ref>.lock` behind when it is killed mid-update, and every later fetch then refuses that ref. */
