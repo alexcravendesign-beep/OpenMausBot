@@ -138,6 +138,8 @@ interface PackState {
   commands?: string[];
   routines?: Record<string, string>;
   services?: Record<string, string>;
+  /** Services the owner stopped; setup answers restart the others. */
+  stoppedServices?: string[];
   setup?: Record<string, string>;
   browserProfiles?: string[];
 }
@@ -678,7 +680,7 @@ export function createPacks(deps: PackDeps) {
     const state = readState(id), manifest = installedManifest(id);
     if (!state || !manifest || !deps.runtime || !usesRuntime(manifest)) return;
     writeRunSpec(deps.dataDir, deps.runtime.node, await runSpecFor(id, manifest, state), state.commands ?? []);
-    for (const label of Object.values(state.services ?? {})) if (deps.runtime.services.status(label).state === "running") deps.runtime.services.restart(label);
+    for (const [service, label] of Object.entries(state.services ?? {})) if (!state.stoppedServices?.includes(service)) deps.runtime.services.restart(label);
   };
 
   const emptyReport = (manifest: PackManifest, programs: ProgramCheck[]): PackReport => ({
@@ -875,9 +877,12 @@ export function createPacks(deps: PackDeps) {
   };
 
   const serviceAction = (id: string, service: string, action: "start" | "stop" | "restart"): ServiceStatus | null => {
-    const label = readState(id)?.services?.[service];
-    if (!label || !deps.runtime) return null;
-    return deps.runtime.services[action](label);
+    const state = readState(id), label = state?.services?.[service];
+    if (!state || !label || !deps.runtime) return null;
+    const status = deps.runtime.services[action](label);
+    const others = (state.stoppedServices ?? []).filter((name) => name !== service);
+    writeState({ ...state, stoppedServices: action === "stop" ? [...others, service] : others });
+    return status;
   };
 
   const answer = async (id: string, answers: Record<string, string>, author: BrainAuthor) => {

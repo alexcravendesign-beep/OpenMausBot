@@ -481,6 +481,10 @@ describe("packs", () => {
     machine.restarts.length = 0;
     await call("POST", "/api/packs/news/answers", { answers: { "api-key": "another-news-key" } });
     expect(machine.restarts, "a service the owner stopped stays stopped").toEqual([]);
+    await call("POST", "/api/packs/news/services/relay/start");
+    machine.services.get(label)!.state = "stopped";
+    await call("POST", "/api/packs/news/answers", { answers: { "api-key": "secret-news-key" } });
+    expect(machine.restarts, "a service that exited on its own starts with the new answers").toEqual([label]);
 
     await expect(call("DELETE", "/api/packs/core")).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("Remove fsblog, news first") } });
     expect((await call("DELETE", "/api/packs/news"))!.status).toBe(200);
