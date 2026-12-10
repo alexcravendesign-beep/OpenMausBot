@@ -84,6 +84,18 @@ describe("the brain", () => {
     expect(brainHistory(root, { limit: 1 })[0]).toMatchObject({ author: "Inbox Secretary", subject: "revert: rules: ban cheap" });
   });
 
+  it("keeps the hard rules in the prompt beside other always pages, and refuses an undo over staged edits", () => {
+    const root = brain();
+    saveBrainPage(root, { path: "Rules/hard-rules.md", content: "# Hard rules\n\n- Never say cheap.\n", author: ALEX });
+    saveBrainPage(root, { path: "Rules/pricing.md", content: "---\nalways: true\n---\n# Pricing\n\n- Quote ex VAT.\n", mode: "create", author: ALEX });
+    expect(brainRules(root).paths).toEqual(expect.arrayContaining(["Rules/hard-rules.md", "Rules/pricing.md"]));
+    const change = brainHistory(root, { limit: 1 })[0]!;
+    writeFileSync(join(root, "Brands/fridgesmart.md"), "edited by hand\n");
+    gitOut(root, "add", "Brands/fridgesmart.md");
+    expect(() => revertBrainCommit(root, change.sha, ALEX)).toThrow(/staged changes/);
+    expect(brainHistory(root, { limit: 1 })[0]!.sha).toBe(change.sha);
+  });
+
   it("recalls only pages that match two or more of the message's words", () => {
     const root = brain();
     expect(brainRecall(root, "what is the navy palette for fridgesmart", { minScore: 0 }).map((hit) => hit.path)).toContain("Brands/fridgesmart.md");
