@@ -35,6 +35,7 @@ import { AudienceBrowsers, audienceBrowserSuffix } from "../browser/audience.ts"
 import type { BrowserSitesTarget } from "../browser-sites.ts";
 import { namedUploadPaths } from "../browser-upload.ts";
 import { createBrowserDaemons } from "./browser-daemons.ts";
+import { sharedChromeKey } from "./browser-seats.ts";
 import type { BrowserSitesRef } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage, type LauncherBox } from "../browser/chrome/wrapper.ts";
@@ -578,8 +579,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   /** The server Chrome a bot's browser attaches to through its profile's cdpUrl, as host:port; bots attached to one take turns. */
   function sharedChromeOf(profile: string | undefined): string | undefined {
     const cdpUrl = profileCdpUrl(browserProfileIdOf(profile));
-    if (!cdpUrl) return undefined;
-    try { const url = new URL(/^[a-z]+:\/\//i.test(cdpUrl) ? cdpUrl : `http://${cdpUrl}`); return `${url.hostname.replace(/^localhost$/, "127.0.0.1")}:${url.port || "80"}`; } catch { return cdpUrl; }
+    return cdpUrl ? sharedChromeKey(cdpUrl) : undefined;
   }
   function myChromeAvailable(): boolean {
     return DESKTOP_MANAGED || browserEngineAttachCdpUrl(cfg) !== null || Boolean(lentChrome?.lender());

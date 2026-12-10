@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TurnResources, type TurnOwner } from "../turn-resources.ts";
-import { BROWSER_HANDED_OVER, BROWSER_WAITED, SHARED_CHROME_IDLE_HANDOVER_MS, browserBusyText, browserResource, createBrowserSeats, sharedChromeBusyText } from "./browser-seats.ts";
+import { BROWSER_HANDED_OVER, BROWSER_WAITED, SHARED_CHROME_IDLE_HANDOVER_MS, browserBusyText, browserResource, createBrowserSeats, sharedChromeBusyText, sharedChromeKey } from "./browser-seats.ts";
 
 const A: TurnOwner = { threadId: "a", generation: "g-a" }, B: TurnOwner = { threadId: "b", generation: "g-b" }, C: TurnOwner = { threadId: "c", generation: "g-c" };
 const SESSION = "bot-1", RESOURCE = browserResource(SESSION);
@@ -70,6 +70,13 @@ describe("one bot's browser between its conversations", () => {
     expect(resources.owns(browserResource("video-bot"), C)).toBe(true);
     end(A);
     end(C);
+  });
+
+  it("reads every way of writing one server Chrome's address as the same Chrome", () => {
+    for (const address of ["9333", "127.0.0.1:9333", "localhost:9333", "http://127.0.0.1:9333", "http://localhost:9333/", "ws://127.0.0.1:9333/devtools/browser/abc", "[::1]:9333"]) {
+      expect(sharedChromeKey(address), address).toBe("127.0.0.1:9333");
+    }
+    expect(sharedChromeKey("https://chrome.example")).toBe("chrome.example:443");
   });
 
   it("serves waiters in the order they came", async () => {
