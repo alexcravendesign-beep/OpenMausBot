@@ -135,7 +135,7 @@ describe("services", () => {
   it("waits for launchd to unload a running agent before loading it again", () => {
     const home = temp(), calls: string[] = [];
     let state: "running" | "leaving" | "gone" | "spawn scheduled" = "running", prints = 0;
-    const exec: Exec = (command, args) => {
+    const exec: Exec = (_command, args) => {
       calls.push(args[0]!);
       if (args[0] === "bootout") { state = "leaving"; prints = 0; }
       if (args[0] === "bootstrap") {
