@@ -33,7 +33,7 @@ function teamDocument(key: string, name: string) {
 function pack(overrides: Record<string, unknown> = {}): string {
   const dir = temp();
   put(dir, "pack.json", JSON.stringify({
-    format: PACK_FORMAT, id: "cooling", name: "Cooling Co", version: "1", team: "team.json", brain: "brain", skills: "skills",
+    format: PACK_FORMAT, id: "cooling", name: "Cooling Co", version: "1", team: "team.json", brain: "brain", skills: "skills", topics: "topics",
     browserProfiles: [{ id: "flow", name: "Flow Chrome", cdpUrl: "http://127.0.0.1:9333", bots: ["Video", "Nobody"] }],
     everyBotRules: "Quote prices from the datasheet only.", emailDomains: ["cooling.example"],
     questions: [{ id: "trading-name", question: "What name does the company trade under?" }], ...overrides,
@@ -45,6 +45,9 @@ function pack(overrides: Record<string, unknown> = {}): string {
   put(dir, "skills/quote-writer/SKILL.md", "---\nname: quote-writer\ndescription: Write a customer quote from the price list.\n---\n# Quote writer\n\nUse the price list.\n");
   put(dir, "tools/stock/tool.json", JSON.stringify({ name: "stock_check", description: "Check stock", command: ["./run.sh"] }));
   put(dir, "tools/stock/run.sh", "#!/bin/sh\necho ok\n");
+  put(dir, "topics/video-bot/render-steps.md", "# Render steps\n\nCut to 30 seconds.\n");
+  put(dir, "topics/_shared/brand.md", "# Brand\n\nWhite and blue.\n");
+  put(dir, "topics/_shared/holders.json", JSON.stringify({ "brand.md": ["video-bot", "office-bot", "nobody"] }));
   return dir;
 }
 
@@ -52,7 +55,7 @@ function setup() {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const calls = { teams: 0, imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
+  const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
     brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains),
@@ -62,6 +65,9 @@ function setup() {
       calls.imported.push(`${folder.scope}:${folder.document.package.agents.map((agent) => agent.name).join(",")}`);
       return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length };
     },
+    botMemory: (folder) => (["video-bot", "office-bot"].includes(folder)
+      ? { dir: (mkdirSync(join(dataDir, "memory", folder), { recursive: true }), join(dataDir, "memory", folder)), written: () => { calls.written.push(folder); } }
+      : null),
     addBrowserProfiles: (profiles) => { calls.profiles.push(...profiles); return profiles.map((profile) => profile.id); },
     assignBrowserProfile: (bot, id) => (bot === "Video" ? (calls.assigned.push(`${bot}:${id}`), null) : "no bot has that name"),
     everyBotRules: () => calls.rules, setEveryBotRules: (text) => { calls.rules = text; },
@@ -76,6 +82,23 @@ function setup() {
 }
 
 describe("packs", () => {
+  it("gives each bot its own topics and the shared ones it holds, keeping topics the customer changed", async () => {
+    const { call, calls, dataDir } = setup();
+    const source = pack();
+    expect((await call("POST", "/api/packs/install", { source }))!.body.topics).toEqual({
+      added: ["video-bot/render-steps.md", "video-bot/brand.md", "office-bot/brand.md"], updated: [], kept: [], noBot: ["nobody"],
+    });
+    expect(calls.written).toEqual(["video-bot", "office-bot"]);
+    expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("White and blue.");
+    writeFileSync(join(dataDir, "memory/office-bot/brand.md"), "# Brand\n\nOur own colours.\n");
+    put(source, "topics/_shared/brand.md", "# Brand\n\nWhite, blue and grey.\n");
+    expect((await call("POST", "/api/packs/install", { source }))!.body.topics).toEqual({
+      added: [], updated: ["video-bot/brand.md"], kept: ["office-bot/brand.md"], noBot: ["nobody"],
+    });
+    expect(readFileSync(join(dataDir, "memory/video-bot/brand.md"), "utf8")).toContain("grey");
+    expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("Our own colours.");
+  });
+
   it("installs the team, brain pages, skills, tools, browser profiles and rules a pack brings", async () => {
     const { call, calls, brain, brainDir, dataDir } = setup();
     const installed = await call("POST", "/api/packs/install", { source: pack() });

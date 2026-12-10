@@ -1,9 +1,12 @@
 // In-house: how a pack's team, browser profiles, rules and skills switch reach the running app.
+import { join } from "node:path";
+
 import { loadConfig, saveConfig, setBrowserProfileCdpUrls, type AppConfig } from "./config.ts";
 import { BrainRefusal } from "./inhouse-brain.ts";
-import type { PackDeps } from "./inhouse-packs.ts";
+import { botFolderName, type PackDeps } from "./inhouse-packs.ts";
 import { importPackageDocument, type PackageImportDeps } from "./package-import.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
+import { ensureWorkspace, syncMemoryIndex } from "./workspace.ts";
 
 export interface PackAppDeps {
   cfg: () => AppConfig;
@@ -15,7 +18,7 @@ export interface PackAppDeps {
   skillsLibraryEnabled: (cfg: AppConfig) => boolean;
 }
 
-export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "addBrowserProfiles" | "assignBrowserProfile" | "everyBotRules" | "setEveryBotRules" | "enableSkillsLibrary"> {
+export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "botMemory" | "addBrowserProfiles" | "assignBrowserProfile" | "everyBotRules" | "setEveryBotRules" | "enableSkillsLibrary"> {
   return {
     importTeam: async (folder) => {
       if (folder.kind !== "package") throw new BrainRefusal("A pack's team is an OpenMaus package or a template folder with a team.md or bot.md.");
@@ -24,6 +27,11 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "ad
       for (const bot of imported.bots) app.announceBot(bot);
       for (const group of imported.groups) app.announceGroup(group);
       return { section: imported.section, bots: imported.bots.length };
+    },
+    botMemory: (folder) => {
+      const bot = app.bots().find((candidate) => !candidate.hidden && botFolderName(candidate.name) === folder);
+      if (!bot) return null;
+      return { dir: join(ensureWorkspace(bot.id), "memory"), written: () => syncMemoryIndex(bot.id) };
     },
     addBrowserProfiles: (profiles) => {
       const cfg = app.cfg(), existing = cfg.browserProfiles ?? [];

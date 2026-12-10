@@ -32,6 +32,7 @@ A folder or git repo with a `pack.json` (`format: "openmausbot.pack"`; the schem
 | `team` | One or more OpenMaus packages (`.json`) or template folders (`team.md`/`bot.md`, as Share exports them). Each is added once; routines arrive paused. |
 | `brain`, `brainSkip` | Copies the folder's files into the brain as one commit (`pack(<id>): version <v>`). The pack's team, skills and tools folders and `pack.json` are never pages. |
 | `skills` | Adds each skill folder to the shared skills library, on for every bot, and turns the library on. |
+| `topics` | Copies each bot's topic files (`<topics>/<bot name in lower case, dashes>/*.md`) into that bot's memory, and each `_shared` file into the memory of every bot `_shared/holders.json` lists for it. Topics the customer changed are kept on update. |
 | `tools` | Folder of tool folders (default `tools`), each a `tool.json`: `name`, `description`, `command` (no shell; `{input}` is replaced; a `./` program must sit in the pack), `input` (JSON Schema), `timeoutSeconds`. The program gets the input as JSON on stdin and `OMB_PACK_DIR`, `OMB_BRAIN_DIR`, `OMB_BOT_NAME`, `OMB_BOT_ID`. |
 | `browserProfiles` | My Chrome profiles; `cdpUrl` attaches to a Chrome already running on this server, `bots` names who uses it. |
 | `everyBotRules` | Set only when the install's own rules are empty. |
