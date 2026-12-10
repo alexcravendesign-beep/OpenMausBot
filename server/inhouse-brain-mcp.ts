@@ -54,7 +54,7 @@ export function loadPackTools(packsDir: string | undefined): PackTool[] {
   const tools: PackTool[] = [];
   for (const pack of readdirSync(packsDir).sort()) {
     const root = join(packsDir, pack, packToolsFolder(join(packsDir, pack)));
-    if (!existsSync(root)) continue;
+    if (!existsSync(root) || !statSync(root).isDirectory()) continue;
     for (const entry of readdirSync(root).sort()) {
       const dir = join(root, entry);
       try {
