@@ -10,7 +10,7 @@ change any page, the hard rules included; there is no approval step.
 
 | Part | What it does |
 |---|---|
-| Hard rules | Pages with `always: true` in their frontmatter, or `Rules/hard-rules.md`, go into every bot's prompt each turn, read live (12 KB at most). |
+| Hard rules | `Rules/hard-rules.md` and every page with `always: true` in its frontmatter go into every bot's prompt each turn, read live (12 KB at most). |
 | Auto-recall | Before each turn the brain passages matching the message (two words or more) go in with the recalled notes. |
 | Bot tools | `brain_search`, `brain_get`, `brain_map`, `brain_lessons`, `brain_learn`, `brain_save`, `brain_history`, `brain_undo`, on every engine with MCP, plus the tools of every installed pack. |
 | Lessons | `brain_learn` appends one dated line to `Lessons/<area>.md`; areas are the files there. Lessons naming a secret, or an email outside the company's domains, are refused. |

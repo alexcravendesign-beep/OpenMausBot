@@ -215,11 +215,10 @@ export function brainMap(root: string, maxBytes = 16_000): string {
   return `# Brain map\n\n${lines.join("\n")}`.slice(0, maxBytes);
 }
 
-/** The pages loaded into every bot's prompt: rule pages marked `always: true`, else Rules/hard-rules.md. */
+/** The pages loaded into every bot's prompt: Rules/hard-rules.md and every page marked `always: true`. */
 export function brainRules(root: string, maxBytes = 12_000): { paths: string[]; text: string } {
   const pages = brainPages(root);
-  const marked = pages.filter((page) => page.always);
-  const chosen = marked.length ? marked : pages.filter((page) => page.path === "Rules/hard-rules.md");
+  const chosen = pages.filter((page) => page.always || page.path === "Rules/hard-rules.md");
   const text = chosen.map((page) => `## ${page.title} (${page.path})\n${page.text.trim()}`).join("\n\n");
   return { paths: chosen.map((page) => page.path), text: Buffer.byteLength(text) > maxBytes ? `${Buffer.from(text).subarray(0, maxBytes).toString("utf8")}\n…(cut: read the full page with brain_get)` : text };
 }
@@ -281,14 +280,14 @@ export function authorLine(author: BrainAuthor): string {
 
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** One writer at a time across the server and every bot's brain tools; a lock older than a minute is a crashed writer's. */
+/** One writer at a time across the server and every bot's brain tools; a lock older than six minutes (longer than a sync's fetch and push) is a crashed writer's. */
 export function withBrainLock<T>(root: string, run: () => T): T {
   const lock = join(root, ".git", "omb-brain.lock");
   const deadline = Date.now() + 15_000;
   for (;;) {
     try { mkdirSync(lock); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      try { if (Date.now() - statSync(lock).mtimeMs > 360_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
       if (Date.now() > deadline) throw new BrainRefusal("Another save to the brain is still running. Try again in a moment.");
       sleep(100);
     }
@@ -410,6 +409,7 @@ export function revertBrainCommit(root: string, sha: unknown, author: BrainAutho
   if (typeof sha !== "string" || !/^[0-9a-f]{7,40}$/.test(sha)) throw new BrainRefusal("Give the commit's id from the brain's history.");
   return withBrainLock(root, () => {
     const full = gitOk(root, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
+    if (git(root, ["diff", "--cached", "--quiet"]).status !== 0) throw new BrainRefusal("The brain folder has staged changes that were never committed. Commit or unstage them, then undo again.");
     const result = git(root, ["revert", "--no-edit", "--no-commit", full]);
     if (result.status !== 0) {
       git(root, ["revert", "--abort"]);
