@@ -221,8 +221,20 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     return PASS;
   };
 
+  const enable = (): string => {
+    if (!settings().enabled) applySettings({ enabled: true });
+    const dir = root();
+    if (!dir) throw new BrainRefusal(ready && "error" in ready ? ready.error : "The team brain could not start.");
+    return dir;
+  };
+
+  const addEmailDomains = (domains: readonly string[]): void => {
+    const merged = [...new Set([...settings().emailDomains, ...domains.map((domain) => domain.toLowerCase())])].slice(0, 20);
+    if (merged.length !== settings().emailDomains.length) applySettings({ emailDomains: merged });
+  };
+
   return {
-    settings, root, status, mounts, promptPart, recall, routes, syncNow, packsDir,
+    settings, root, status, enable, addEmailDomains, mounts, promptPart, recall, routes, syncNow, packsDir,
     start: () => { if (root() && settings().remote) syncNow(); schedule(); },
     stop: () => { if (timer) clearInterval(timer); timer = null; },
   };

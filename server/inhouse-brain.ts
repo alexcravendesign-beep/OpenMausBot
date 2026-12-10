@@ -301,6 +301,10 @@ const SCAFFOLD: Record<string, string> = {
 };
 
 /** Makes `root` a brain: a git repository on `main` with a map, the hard rules and a lessons page, unless it is one already. */
+export function isBrainScaffold(path: string, content: string): boolean {
+  return Object.hasOwn(SCAFFOLD, path) && SCAFFOLD[path] === content;
+}
+
 export function ensureBrain(root: string): { created: boolean } {
   mkdirSync(root, { recursive: true });
   if (existsSync(join(root, ".git"))) return { created: false };
