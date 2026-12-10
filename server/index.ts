@@ -787,10 +787,10 @@ if (hostedModels) {
 bindThreadLogCapProvider(() => threadLogCapOrDefault(threadEventLogMaxBytes(cfg)));
 bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays));
 bindSafetyFloor(() => cfg); bindPrivacy(() => cfg); { const carried = carriedOptOut(cfg.privacy, process.env); if (carried) { try { saveConfig(carried); cfg.privacy = carried.privacy; } catch (error) { console.warn(`privacy: could not keep the desktop's usage-data opt-out: ${error instanceof Error ? error.message : String(error)}`); } } } const dailyCheckin = checkinSilenced(process.env, { desktopManaged: DESKTOP_MANAGED, source: serverInstall() === "source" }) ? null : createDailyCheckin({ dataDir: DATA_DIR, enabled: () => currentPrivacy().dailyCheckin, version: serverVersion(), kind: CLOUD_TEAM ? "team-cloud" : CLOUD_HOME ? "my-cloud" : HOSTED_WORKSPACE ? "hosted" : serverInstall() === "docker" ? "docker" : "self-hosted" });
-const inhouseBrain = createInhouseBrain({ dataDir: DATA_DIR, config: () => cfg.brain ?? undefined, save: (brain) => { saveConfig({ brain }); cfg.brain = brain; }, mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name ?? "", log: (line) => console.warn(line) });
+const inhouseBrain = createInhouseBrain({ dataDir: DATA_DIR, config: () => cfg.brain ?? undefined, save: (brain) => { saveConfig({ brain }); cfg.brain = brain; }, mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name || cfg.profile?.name?.trim() || "", log: (line) => console.warn(line) });
 ROUTES.push(inhouseBrain.routes);
 const inhousePacks = createPacks({
-  dataDir: DATA_DIR, skillsRoot: skillsLibraryRoot(), mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name ?? "",
+  dataDir: DATA_DIR, skillsRoot: skillsLibraryRoot(), mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name || cfg.profile?.name?.trim() || "",
   brain: () => inhouseBrain.enable(), addBrainEmailDomains: (domains) => inhouseBrain.addEmailDomains(domains),
   importTeam: async (document) => {
     const imported = importPackageDocument(parsePackageDocument(document, { trust: "file" }), { trust: "file", mode: "add" }, packageImportDeps(await defaultSelection()));
