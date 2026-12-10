@@ -354,8 +354,9 @@ export function withBrainLock<T>(root: string, run: () => T): T {
   try { return run(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
-/** withBrainLock for the server: it waits on the event loop, never by blocking it. */
-export async function withBrainLockAsync<T>(root: string, run: () => Promise<T>): Promise<T> {
+/** withBrainLock for the server: it waits on the event loop, never by blocking it. `run` is synchronous, so the lock is
+ * never held across a yield to the event loop, where the server's own withBrainLock would wait for it by blocking. */
+export async function withBrainLockAsync<T>(root: string, run: () => T): Promise<T> {
   const lock = join(root, ".git", "omb-brain.lock");
   const deadline = Date.now() + 15_000;
   for (;;) {
@@ -366,7 +367,7 @@ export async function withBrainLockAsync<T>(root: string, run: () => Promise<T>)
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  try { return await run(); } finally { rmSync(lock, { recursive: true, force: true }); }
+  try { return run(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
 const SCAFFOLD: Record<string, string> = {
