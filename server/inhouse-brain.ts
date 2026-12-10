@@ -2,9 +2,10 @@
 // signed with the writing bot's name, which is the record and the undo: bots may change any page, the rules included.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 import { redactSecretsInText } from "../shared/redact.ts";
+import { augmentedPath } from "./env-path.ts";
 
 export interface BrainPage {
   path: string;
@@ -255,7 +256,9 @@ function tooClose(fresh: string, old: string): boolean {
 function gitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) if (!key.startsWith("GIT_")) env[key] = value;
-  return { ...env, GIT_TERMINAL_PROMPT: "0", GIT_COMMITTER_NAME: "OpenMausBot brain", GIT_COMMITTER_EMAIL: "brain@openmausbot.local" };
+  // A Finder-launched macOS app and a sealed fixture start with no git on PATH; macOS and Linux ship it in /usr/bin.
+  const path = [augmentedPath(), "/usr/bin", "/bin"].filter(Boolean).join(delimiter);
+  return { ...env, PATH: path, GIT_TERMINAL_PROMPT: "0", GIT_COMMITTER_NAME: "OpenMausBot brain", GIT_COMMITTER_EMAIL: "brain@openmausbot.local" };
 }
 
 export function git(root: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string } = {}): SpawnSyncReturns<string> {

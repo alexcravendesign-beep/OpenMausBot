@@ -1,6 +1,7 @@
 // In-house: the brain's copy off this machine, a git remote such as a private GitHub repository. A token never goes on
 // argv or into the repository's config: it reaches git as an HTTP header through GIT_CONFIG_* for that one call.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { BrainRefusal, git, withBrainLock } from "./inhouse-brain.ts";
 
@@ -46,17 +47,21 @@ export function remoteEnv(token?: string): NodeJS.ProcessEnv {
   };
 }
 
-function scrub(text: string, token?: string): string {
-  const flat = text.trim().split("\n").slice(-3).join(" ").slice(0, 300);
+function scrub(text: string | undefined, token?: string): string {
+  const flat = (text ?? "").trim().split("\n").slice(-3).join(" ").slice(0, 300);
   return token ? flat.split(token).join("••••") : flat;
 }
 
-/** Puts the brain at `root` from the remote when `root` is missing or empty. */
+/** Puts the brain at `root` from the remote when `root` is missing or empty; a remote without the branch leaves `root` for a new brain the next sync pushes. */
 export function cloneBrain(root: string, remote: BrainRemote): void {
   if (existsSync(root) && readdirSync(root).length) throw new BrainRefusal(`${root} already has files; the brain is only cloned into an empty folder.`);
   const url = checkRemoteUrl(remote.url), branch = checkBranch(remote.branch);
-  const result = git(process.cwd(), ["clone", "-q", "--branch", branch, "--", url, root], { env: remoteEnv(remote.token), timeoutMs: 180_000 });
-  if (result.status !== 0) throw new BrainRefusal(`The brain could not be copied from ${url}: ${scrub(result.stderr, remote.token)}`);
+  mkdirSync(dirname(root), { recursive: true });
+  const result = git(dirname(root), ["clone", "-q", "--branch", branch, "--", url, root], { env: remoteEnv(remote.token), timeoutMs: 180_000 });
+  if (result.status === 0) return;
+  const why = scrub(result.stderr || result.error?.message, remote.token);
+  if (/Remote branch \S+ not found in upstream/i.test(why)) return;
+  throw new BrainRefusal(`The brain could not be copied from ${url}: ${why}`);
 }
 
 export function setBrainRemote(root: string, url: string | null): void {
