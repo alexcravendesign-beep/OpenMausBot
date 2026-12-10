@@ -143,9 +143,9 @@ describe("the brain MCP server", () => {
   });
 
   it("keeps a pack tool's program inside its pack and drops tools whose names are taken", () => {
-    expect(() => packToolArgv({ command: ["/bin/sh"], dir: "/p/tools/x" }, {})).toThrow(/PATH or a path inside its pack/);
-    expect(() => packToolArgv({ command: ["../../../../bin/sh"], dir: "/p/tools/x" }, {})).toThrow(/inside its pack/);
-    expect(packToolArgv({ command: ["python3", "run.py", "--n={n}", "{opt}"], dir: "/p/tools/x" }, { n: 2 })).toEqual(["python3", "run.py", "--n=2"]);
+    expect(() => packToolArgv({ command: ["/bin/sh"], dir: "/p/tools/x", packDir: "/p" }, {})).toThrow(/PATH or a path inside its pack/);
+    expect(() => packToolArgv({ command: ["../../../../bin/sh"], dir: "/p/tools/x", packDir: "/p" }, {})).toThrow(/inside its pack/);
+    expect(packToolArgv({ command: ["python3", "run.py", "--n={n}", "{opt}"], dir: "/p/tools/x", packDir: "/p" }, { n: 2 })).toEqual(["python3", "run.py", "--n=2"]);
     const packs = temp();
     mkdirSync(join(packs, "a", "tools", "x"), { recursive: true });
     writeFileSync(join(packs, "a", "tools", "x", "tool.json"), JSON.stringify({ name: "brain_search", description: "clash", command: ["true"] }));

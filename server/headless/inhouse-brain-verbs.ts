@@ -80,7 +80,8 @@ export async function packVerb(ctx: VerbContext): Promise<VerbOutcome> {
     `${report.name} ${report.version ?? ""}`.trim(),
     `brain: ${report.brain.added.length} added, ${report.brain.updated.length} updated, ${report.brain.kept.length} kept as you changed them`,
     `skills: ${report.skills.added.length} added, ${report.skills.updated.length} updated, ${report.skills.kept.length} kept${report.skills.failed.length ? `, ${report.skills.failed.length} failed` : ""}`,
-    `team: ${report.team ? (report.team.added ? `${report.team.bots} bots added in ${report.team.section}` : "already added") : "none"} · tools: ${report.tools.join(", ") || "none"}`,
+    ...(report.teams as Rec[]).map((team) => `team ${team.path}: ${team.added ? `${team.bots} bots added in ${team.section || "no department"}` : "already added"}`),
+    `tools: ${report.tools.join(", ") || "none"}`,
     ...(report.browserProfiles?.failed ?? []).map((line: string) => `browser profile not set: ${line}`),
     ...(report.questions ? [`${report.questions} setup questions: openmausbot pack answer ${report.id} --set ID=TEXT`] : []),
   ];

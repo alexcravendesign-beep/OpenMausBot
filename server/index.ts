@@ -393,7 +393,7 @@ import { skillReferencesSha256 } from "./skill-storage.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts"; import { startSkillUsageHost } from "./host/skill-usage-host.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
-import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts"; import { seedStarterNotes } from "./starter-notes.ts"; import { createInhouseBrain } from "./inhouse-brain-host.ts"; import { createPacks } from "./inhouse-packs.ts"; import { importPackageDocument } from "./package-import.ts"; import { parsePackageDocument } from "../shared/package-format.ts"; import { setBrowserProfileCdpUrls } from "./config.ts";
+import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts"; import { seedStarterNotes } from "./starter-notes.ts"; import { createInhouseBrain } from "./inhouse-brain-host.ts"; import { createPacks } from "./inhouse-packs.ts"; import { importPackageDocument } from "./package-import.ts"; import { BrainRefusal } from "./inhouse-brain.ts"; import { setBrowserProfileCdpUrls } from "./config.ts";
 import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
 import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts"; import { createTeammateSkillsHost } from "./host/teammate-skills-host.ts"; import { liveTeammateSkillsMode } from "./config-switches-live.ts";
@@ -794,8 +794,9 @@ ROUTES.push(inhouseBrain.routes);
 const inhousePacks = createPacks({
   dataDir: DATA_DIR, skillsRoot: skillsLibraryRoot(), mayManage: canManageCommandAllowlist, personName: (auth) => messageSender(auth)?.name || cfg.profile?.name?.trim() || "",
   brain: () => inhouseBrain.enable(), addBrainEmailDomains: (domains) => inhouseBrain.addEmailDomains(domains),
-  importTeam: async (document) => {
-    const imported = importPackageDocument(parsePackageDocument(document, { trust: "file" }), { trust: "file", mode: "add" }, packageImportDeps(await defaultSelection()));
+  importTeam: async (folder) => {
+    if (folder.kind !== "package") throw new BrainRefusal("A pack's team is an OpenMaus package or a template folder with a team.md or bot.md.");
+    const imported = importPackageDocument(folder.document, { trust: "file", mode: "add", ...(folder.scope === "bot" ? { noDepartment: true } : {}) }, packageImportDeps(await defaultSelection()));
     if (imported.alreadyAdded) return { section: "", bots: 0 };
     for (const bot of imported.bots) broadcast({ kind: "bot", bot: publicBot(store.bot(bot.id) ?? bot) });
     for (const group of imported.groups) broadcast({ kind: "group", group: groupWithThread(group) });
