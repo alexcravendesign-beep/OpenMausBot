@@ -260,6 +260,10 @@ describe("packs", () => {
     expect(await call("POST", "/api/packs/cooling/update", {})).toMatchObject({ status: 200 });
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((id) => id === "cooling")).toBe(true);
+    brain.packTokens.get = get;
+    expect(await call("DELETE", "/api/packs/cooling-two")).toMatchObject({ status: 200 });
+    expect(await call("POST", "/api/packs/install", { source, branch: "other" })).toMatchObject({ status: 201 });
+    expect(brainConfig()?.packTokens?.["cooling-two"]).toEqual({ repo: source, token: "github_pat_one" });
   });
 
   it("takes no token for a pack reached over SSH or file://, where git would not send it", async () => {

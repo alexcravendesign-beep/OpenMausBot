@@ -368,7 +368,8 @@ export function createPacks(deps: PackDeps) {
     rmSync(packDir, { recursive: true, force: true });
     renameSync(staged, packDir);
     const previous = readState(manifest.id);
-    if (input.token && takesToken(source)) deps.tokens.set(manifest.id, { repo: source, token: input.token });
+    const used = input.token ?? saved;
+    if (used && takesToken(source)) deps.tokens.set(manifest.id, { repo: source, token: used });
     else if (deps.tokens.get(manifest.id) && deps.tokens.get(manifest.id)!.repo !== source) deps.tokens.set(manifest.id, null);
     const state: PackState = {
       brainFiles: {}, skills: {}, ...previous,
