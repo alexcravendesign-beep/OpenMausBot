@@ -3,6 +3,13 @@
 This folder is ours. Everything outside it is upstream (milind-soni/OpenMausBot, Apache-2.0)
 and we keep our diff against it as small as possible so upstream releases keep flowing.
 
+## The system around the app
+The bots, their tools and the box they run on are in a second repo, `alexcravendesign-beep/craven-brain` (the Craven
+box's brain). Its `README.md` maps it: the pages, the shared skills (`Skills/`), the bots' tools (`Scripts/`), and
+`Box/team/` (the bots as this app exports them: templates, topics, models, routines, config with keys removed),
+`Box/files/` (the preview server, systemd units, crontab, Flow driver) and `Box/inventory/` (what is installed),
+refreshed from the running box every hour. This branch and that repo together are the whole system.
+
 ## Branch model
 - `main`      = upstream/main, fast-forward only. Never commit here.
 - `inhouse`   = main + our commits, **rebased** onto upstream regularly. This is what runs.
