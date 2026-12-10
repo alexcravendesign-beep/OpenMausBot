@@ -1,0 +1,154 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  BrainRefusal, brainHistory, brainPagePath, brainRecall, brainRules, ensureBrain, learnLesson, readBrainPage, revertBrainCommit, saveBrainPage, searchBrain,
+} from "./inhouse-brain.ts";
+import { brainMcp, loadPackTools, packToolArgv } from "./inhouse-brain-mcp.ts";
+import { checkRemoteUrl, cloneBrain, remoteEnv, syncBrain } from "./inhouse-brain-sync.ts";
+
+const dirs: string[] = [];
+const temp = () => { const dir = mkdtempSync(join(tmpdir(), "omb-brain-")); dirs.push(dir); return dir; };
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const gitOut = (root: string, ...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
+const ALEX = { name: "ALEX", id: "bot-alex" };
+
+function brain(): string {
+  const root = join(temp(), "brain");
+  ensureBrain(root);
+  saveBrainPage(root, { path: "Brands/fridgesmart.md", content: "---\ntitle: FridgeSmart brand\nsummary: palette and voice\ntags: [palette, navy]\n---\n# FridgeSmart\n\nPalette is navy and cyan with amber accents.\n", author: ALEX });
+  saveBrainPage(root, { path: "Lessons/blogs.md", content: "---\ntype: lesson\ntitle: Lessons: blogs\nsummary: blog drafts\n---\n# Lessons: blogs\n", mode: "create", author: ALEX });
+  return root;
+}
+
+describe("the brain", () => {
+  it("starts as a git repository with the map, the hard rules and a lessons page", () => {
+    const root = join(temp(), "brain");
+    expect(ensureBrain(root)).toEqual({ created: true });
+    expect(ensureBrain(root)).toEqual({ created: false });
+    expect(gitOut(root, "log", "--format=%an %s")).toBe("OpenMausBot brain: start");
+    expect(brainRules(root).paths).toEqual(["Rules/hard-rules.md"]);
+  });
+
+  it("finds a page by its title, tags and lines, and ranks a lesson below a rule matching as well", () => {
+    const root = brain();
+    saveBrainPage(root, { path: "Rules/palette.md", content: "---\ntype: rule\ntitle: Palette rule\n---\nNavy palette is FridgeSmart only.\n", author: ALEX });
+    learnLesson(root, { area: "blogs", text: "The navy palette went on a Craven draft by mistake; check the brand page first.", author: ALEX });
+    const hits = searchBrain(root, "navy palette");
+    expect(hits[0]!.path).not.toBe("Lessons/blogs.md");
+    expect(hits.map((hit) => hit.path)).toContain("Lessons/blogs.md");
+    expect(hits.find((hit) => hit.path === "Brands/fridgesmart.md")!.snippets[0]).toContain("navy and cyan");
+  });
+
+  it("signs each lesson and save with the bot's name, in the line and on the commit", () => {
+    const root = brain();
+    const saved = learnLesson(root, { area: "blogs", text: "Foster datasheets give the true net litres; the shop overstates them.", author: ALEX });
+    expect(saved.line).toMatch(/^- \d{4}-\d{2}-\d{2} · ALEX · Foster datasheets/);
+    expect(gitOut(root, "log", "-1", "--format=%an <%ae>|%s")).toBe("ALEX <bot-alex@bots.openmausbot.local>|lesson(blogs): Foster datasheets give the true net litres; the shop overstates");
+    expect(readFileSync(join(root, "Lessons/blogs.md"), "utf8").trim().endsWith(saved.line)).toBe(true);
+  });
+
+  it("refuses a lesson that is short, a secret, an outside email, a repeat, or in no area, saving nothing", () => {
+    const root = brain();
+    const head = gitOut(root, "rev-parse", "HEAD");
+    const learn = (text: string, area = "blogs") => () => learnLesson(root, { area, text, author: ALEX, ownEmailDomains: ["craven.example"] });
+    expect(learn("too short")).toThrow(/too short/);
+    expect(learn("The shop admin password is hunter2-long-value, use it for uploads")).toThrow(/key, password/);
+    expect(learn("Send the draft to someone@outside.example before publishing it")).toThrow(/outside email/);
+    expect(learn("Write to office@craven.example when the draft is ready to publish")).not.toThrow();
+    expect(learn("Write to office@craven.example when the draft is ready to publish today")).toThrow(/Already known/);
+    expect(learn("A lesson for an area that does not exist at all", "nowhere")).toThrow(/not a lessons area/);
+    expect(gitOut(root, "rev-list", "--count", `${head}..HEAD`)).toBe("1");
+  });
+
+  it("refuses page paths outside the brain's pages", () => {
+    const root = brain();
+    for (const path of ["../x.md", "/etc/passwd.md", ".git/config.md", "kit/x.md", "a/./b.md", "notes.txt", "a\\b.md", ".hidden/x.md"]) {
+      expect(() => brainPagePath(root, path)).toThrow(BrainRefusal);
+    }
+    expect(brainPagePath(root, "./Rules/hard-rules.md")).toBe("Rules/hard-rules.md");
+    expect(() => readBrainPage(root, "Brands/fridgesmrt.md")).toThrow(/Close matches: Brands\/fridgesmart\.md/);
+  });
+
+  it("lets any bot change the hard rules, and undoes a change with a new signed commit", () => {
+    const root = brain();
+    saveBrainPage(root, { path: "Rules/hard-rules.md", content: "---\ntype: rule\ntitle: Hard rules\nalways: true\n---\n- Never say cheap.\n", message: "rules: ban cheap", author: ALEX });
+    expect(brainRules(root).text).toContain("Never say cheap.");
+    const change = brainHistory(root, { path: "Rules/hard-rules.md" })[0]!;
+    expect(change).toMatchObject({ author: "ALEX", subject: "rules: ban cheap", paths: ["Rules/hard-rules.md"] });
+    revertBrainCommit(root, change.sha, { name: "Inbox Secretary" });
+    expect(brainRules(root).text).not.toContain("Never say cheap.");
+    expect(brainHistory(root, { limit: 1 })[0]).toMatchObject({ author: "Inbox Secretary", subject: "revert: rules: ban cheap" });
+  });
+
+  it("recalls only pages that match two or more of the message's words", () => {
+    const root = brain();
+    expect(brainRecall(root, "what is the navy palette for fridgesmart", { minScore: 0 }).map((hit) => hit.path)).toContain("Brands/fridgesmart.md");
+    expect(brainRecall(root, "navy")).toEqual([]);
+  });
+});
+
+describe("the brain's remote", () => {
+  it("pushes, pulls into a second copy, and keeps local commits when both changed the same lines", () => {
+    const bare = join(temp(), "remote.git");
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    const one = brain();
+    expect(syncBrain(one, { url: bare })).toEqual({ state: "pushed" });
+    expect(syncBrain(one, { url: bare })).toEqual({ state: "up-to-date" });
+    const two = join(temp(), "two");
+    cloneBrain(two, { url: bare });
+    learnLesson(two, { area: "blogs", text: "Second copy lesson about checking every price against the shop feed.", author: ALEX });
+    expect(syncBrain(two, { url: bare }).state).toBe("pushed");
+    expect(syncBrain(one, { url: bare }).state).toBe("pulled");
+    expect(readFileSync(join(one, "Lessons/blogs.md"), "utf8")).toContain("Second copy lesson");
+    saveBrainPage(one, { path: "Brands/fridgesmart.md", content: "one\n", author: ALEX });
+    saveBrainPage(two, { path: "Brands/fridgesmart.md", content: "two\n", author: ALEX });
+    syncBrain(two, { url: bare });
+    const result = syncBrain(one, { url: bare });
+    expect(result.state).toBe("pending");
+    expect(readFileSync(join(one, "Brands/fridgesmart.md"), "utf8")).toBe("one\n");
+    expect(gitOut(one, "status", "--porcelain")).toBe("");
+  });
+
+  it("never takes a token in the address and sends it only as a header", () => {
+    expect(() => checkRemoteUrl("https://x:ghp_abc@github.com/a/b.git")).toThrow(/token field/);
+    expect(checkRemoteUrl("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+    expect(remoteEnv("tok")).toEqual({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from("x-access-token:tok").toString("base64")}` });
+  });
+});
+
+describe("the brain MCP server", () => {
+  const call = async (handle: ReturnType<typeof brainMcp>, name: string, args: Record<string, unknown>) =>
+    ((await handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }))!.result as { content: Array<{ text: string }>; isError?: boolean });
+
+  it("lists the brain tools and a pack's tools, signs writes with the bot, and answers a refusal as a tool error", async () => {
+    const root = brain();
+    const packs = temp();
+    const toolDir = join(packs, "craven", "tools", "echo");
+    mkdirSync(toolDir, { recursive: true });
+    writeFileSync(join(toolDir, "tool.json"), JSON.stringify({ name: "echo_sku", description: "Echo a SKU", command: ["./run.sh", "--sku", "{sku}", "{extra}"], input: { type: "object", properties: { sku: { type: "string" } } } }));
+    writeFileSync(join(toolDir, "run.sh"), "#!/bin/sh\necho \"args:$*\" \"bot:$OMB_BOT_NAME\"\n");
+    chmodSync(join(toolDir, "run.sh"), 0o755);
+    const handle = brainMcp({ OMB_BRAIN_DIR: root, OMB_BOT_NAME: "Craven Blogs", OMB_BOT_ID: "bot-blogs", OMB_PACKS_DIR: packs });
+    const list = (await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }))!.result as { tools: Array<{ name: string }> };
+    expect(list.tools.map((tool) => tool.name)).toEqual(["brain_search", "brain_get", "brain_map", "brain_lessons", "brain_learn", "brain_save", "brain_history", "brain_undo", "echo_sku"]);
+    expect((await call(handle, "brain_learn", { area: "blogs", lesson: "Always cite the Foster datasheet for net litres in blogs." })).content[0]!.text).toContain("signed Craven Blogs");
+    expect(gitOut(root, "log", "-1", "--format=%an")).toBe("Craven Blogs");
+    expect((await call(handle, "brain_search", { query: "foster datasheet" })).content[0]!.text).toContain("Lessons/blogs.md");
+    expect(await call(handle, "brain_get", { path: "../etc.md" })).toMatchObject({ isError: true });
+    expect((await call(handle, "echo_sku", { sku: "HR200" })).content[0]!.text.trim()).toBe("args:--sku HR200 bot:Craven Blogs");
+  });
+
+  it("keeps a pack tool's program inside its pack and drops tools whose names are taken", () => {
+    expect(() => packToolArgv({ command: ["/bin/sh"], dir: "/p/tools/x" }, {})).toThrow(/PATH or a path inside its pack/);
+    expect(() => packToolArgv({ command: ["../../../../bin/sh"], dir: "/p/tools/x" }, {})).toThrow(/inside its pack/);
+    expect(packToolArgv({ command: ["python3", "run.py", "--n={n}", "{opt}"], dir: "/p/tools/x" }, { n: 2 })).toEqual(["python3", "run.py", "--n=2"]);
+    const packs = temp();
+    mkdirSync(join(packs, "a", "tools", "x"), { recursive: true });
+    writeFileSync(join(packs, "a", "tools", "x", "tool.json"), JSON.stringify({ name: "brain_search", description: "clash", command: ["true"] }));
+    expect(loadPackTools(packs)).toEqual([]);
+  });
+});
