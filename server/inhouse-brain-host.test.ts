@@ -93,7 +93,7 @@ describe("the team brain in the app", () => {
     expect(JSON.stringify(on!.body)).not.toContain("ghp_secret_value_never_shown");
     expect(stored()!.token).toBe("ghp_secret_value_never_shown");
     expect((await call("GET", "/api/brain/search?q=display chillers"))!.body.hits[0].path).toBe("Company/about.md");
-    expect(brain.syncNow().state).toBe("up-to-date");
+    expect((await brain.syncNow()).state).toBe("up-to-date");
     const elsewhere = join(temp(), "elsewhere.git");
     spawnSync("git", ["init", "-q", "--bare", elsewhere]);
     await call("PUT", "/api/brain/settings", { remote: elsewhere });
@@ -106,8 +106,23 @@ describe("the team brain in the app", () => {
     spawnSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
     const { brain, call } = host();
     expect((await call("PUT", "/api/brain/settings", { enabled: true, remote }))!.body).toMatchObject({ ready: true, error: null });
-    expect(brain.syncNow().state).toBe("pushed");
+    expect((await brain.syncNow()).state).toBe("pushed");
     expect(spawnSync("git", ["--git-dir", remote, "log", "--format=%s", "main"], { encoding: "utf8" }).stdout.trim()).toBe("brain: start");
+    brain.stop();
+  });
+
+  it("clones a configured remote in the background and serves once it lands", async () => {
+    const source = join(temp(), "source");
+    ensureBrain(source);
+    saveBrainPage(source, { path: "Company/about.md", content: "# About\n\nWalk-in freezers.\n", author: { name: "ALEX" } });
+    const remote = join(temp(), "remote.git");
+    spawnSync("git", ["clone", "-q", "--bare", source, remote]);
+    const { brain, call } = host({ enabled: true, remote });
+    expect(brain.root()).toBeNull();
+    expect(brain.status()).toMatchObject({ ready: false, cloning: true });
+    expect(await call("GET", "/api/brain/search?q=freezers")).toMatchObject({ status: 409 });
+    expect((await brain.syncNow()).state).toBe("up-to-date");
+    expect((await call("GET", "/api/brain/search?q=freezers"))!.body.hits[0].path).toBe("Company/about.md");
     brain.stop();
   });
 

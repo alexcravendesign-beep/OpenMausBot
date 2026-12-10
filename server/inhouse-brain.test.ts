@@ -104,25 +104,40 @@ describe("the brain", () => {
 });
 
 describe("the brain's remote", () => {
-  it("pushes, pulls into a second copy, and keeps local commits when both changed the same lines", () => {
+  it("pushes, pulls into a second copy, and keeps local commits when both changed the same lines", async () => {
     const bare = join(temp(), "remote.git");
     spawnSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
     const one = brain();
-    expect(syncBrain(one, { url: bare })).toEqual({ state: "pushed" });
-    expect(syncBrain(one, { url: bare })).toEqual({ state: "up-to-date" });
+    expect(await syncBrain(one, { url: bare })).toEqual({ state: "pushed" });
+    expect(await syncBrain(one, { url: bare })).toEqual({ state: "up-to-date" });
     const two = join(temp(), "two");
-    cloneBrain(two, { url: bare });
+    await cloneBrain(two, { url: bare });
     learnLesson(two, { area: "blogs", text: "Second copy lesson about checking every price against the shop feed.", author: ALEX });
-    expect(syncBrain(two, { url: bare }).state).toBe("pushed");
-    expect(syncBrain(one, { url: bare }).state).toBe("pulled");
+    expect((await syncBrain(two, { url: bare })).state).toBe("pushed");
+    expect((await syncBrain(one, { url: bare })).state).toBe("pulled");
     expect(readFileSync(join(one, "Lessons/blogs.md"), "utf8")).toContain("Second copy lesson");
     saveBrainPage(one, { path: "Brands/fridgesmart.md", content: "one\n", author: ALEX });
     saveBrainPage(two, { path: "Brands/fridgesmart.md", content: "two\n", author: ALEX });
-    syncBrain(two, { url: bare });
-    const result = syncBrain(one, { url: bare });
+    await syncBrain(two, { url: bare });
+    const result = await syncBrain(one, { url: bare });
     expect(result.state).toBe("pending");
     expect(readFileSync(join(one, "Brands/fridgesmart.md"), "utf8")).toBe("one\n");
     expect(gitOut(one, "status", "--porcelain")).toBe("");
+  });
+
+  it("leaves the event loop free while the remote is slow, and the lock free for bots' saves", async () => {
+    const one = brain();
+    spawnSync("git", ["config", "core.sshCommand", "sleep 1; exit 1"], { cwd: one });
+    let ticks = 0;
+    const tick = setInterval(() => { ticks += 1; }, 50);
+    const syncing = syncBrain(one, { url: "git@unreachable.invalid:team/brain.git" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    learnLesson(one, { area: "general", text: "A lesson saved while the brain was still talking to its remote.", author: ALEX });
+    const result = await syncing;
+    clearInterval(tick);
+    expect(result.state).toBe("pending");
+    expect(ticks).toBeGreaterThanOrEqual(10);
+    expect(readFileSync(join(one, "Lessons/general.md"), "utf8")).toContain("still talking to its remote");
   });
 
   it("never takes a token in the address and sends it only as a header", () => {

@@ -1,6 +1,6 @@
 // In-house: the team brain, a git repository of Markdown pages every bot reads and writes. Every write is one commit
 // signed with the writing bot's name, which is the record and the undo: bots may change any page, the rules included.
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
@@ -266,6 +266,23 @@ export function git(root: string, args: readonly string[], options: { env?: Node
   });
 }
 
+export interface GitResult { status: number | null; stdout: string; stderr: string; error?: Error }
+
+/** git without blocking the server's event loop, for steps that reach a remote. */
+export function gitAsync(root: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<GitResult> {
+  return new Promise((resolve) => {
+    const child = spawn("git", ["-c", "core.quotePath=false", "-c", "commit.gpgSign=false", "--literal-pathspecs", ...args], {
+      cwd: root, env: { ...gitEnv(), ...options.env }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "", error: Error | undefined;
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if (stdout.length < 16 * 1024 * 1024) stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { if (stderr.length < 1024 * 1024) stderr += chunk; });
+    const timer = setTimeout(() => { error = new Error(`git ${args[0]} timed out`); child.kill("SIGKILL"); }, options.timeoutMs ?? 20_000);
+    child.on("error", (spawnError) => { error = spawnError; });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ status: error ? null : code, stdout, stderr, ...(error ? { error } : {}) }); });
+  });
+}
+
 function gitOk(root: string, args: readonly string[]): string {
   const result = git(root, args);
   if (result.status !== 0) throw new BrainRefusal(`The brain's git step failed (${args[0]}): ${(result.stderr || result.error?.message || "").trim().slice(0, 300)}`);
@@ -293,6 +310,21 @@ export function withBrainLock<T>(root: string, run: () => T): T {
     }
   }
   try { return run(); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+/** withBrainLock for the server: it waits on the event loop, never by blocking it. */
+export async function withBrainLockAsync<T>(root: string, run: () => Promise<T>): Promise<T> {
+  const lock = join(root, ".git", "omb-brain.lock");
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try { if (Date.now() - statSync(lock).mtimeMs > 360_000) { rmSync(lock, { recursive: true, force: true }); continue; } } catch { continue; }
+      if (Date.now() > deadline) throw new BrainRefusal("Another save to the brain is still running. Try again in a moment.");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  try { return await run(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
 const SCAFFOLD: Record<string, string> = {
