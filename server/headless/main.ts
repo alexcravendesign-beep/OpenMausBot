@@ -16,6 +16,7 @@ import { askOnTerminal, openInBrowser, terminalPresent } from "./prompt.ts";
 import { SavedServers, type SecurityRunner } from "./saved-servers.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
 import { tokenVerb } from "./token.ts";
+import { brainVerb, packVerb } from "./inhouse-brain-verbs.ts";
 
 const T = "TARGET is a bot or room by name or id, or --bot ID, --channel ID, --thread ID; --task ID picks one of its conversations.";
 
@@ -149,6 +150,11 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   Then: --url URL --token-file FILE. It is listed with openmausbot sessions too.`,
   "token list": "openmausbot token list\n  The access tokens, their scope, when each ends and when it was last used (never the token).",
   "token revoke": "openmausbot token revoke ID\n  End an access token at once (openmausbot token list shows the ids).",
+  brain: "openmausbot brain status | search WORDS | page PATH | history | undo SHA | sync | set   (see help brain set)",
+  "brain set": `openmausbot brain set [--on | --off] [--remote URL|none] [--branch B] [--token-env NAME | --forget-token] [--sync-minutes N] [--email-domains a.com,b.com|none] [--dir PATH|none]
+  The team brain: a git folder of pages every bot reads. --remote is a GitHub (or any git) address it pulls from and pushes to;
+  the token for it comes from the environment variable you name, never from the command line.`,
+  pack: "openmausbot pack list | install SOURCE [--branch B] [--token-env NAME] | update ID | answer ID --set ID=TEXT …",
 };
 
 export interface HeadlessOptions {
@@ -173,6 +179,8 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   interrupt, "new-bot": newBot, "new-channel": newChannel, "set-model": setModel, edit, export: exportVerb, events: eventsVerb,
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
+  "brain status": brainVerb, "brain search": brainVerb, "brain page": brainVerb, "brain history": brainVerb, "brain undo": brainVerb, "brain sync": brainVerb, "brain set": brainVerb,
+  "pack list": packVerb, "pack install": packVerb, "pack update": packVerb, "pack answer": packVerb,
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
