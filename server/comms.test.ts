@@ -390,7 +390,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),
-      OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY, OMB_SURFACE_STRICT: process.env.OMB_SURFACE_STRICT, OMB_IMAGES_PERSON_ONLY: process.env.OMB_IMAGES_PERSON_ONLY, // in-house: upstream wording
       ...noHostContainerEnv(home),
     };
     if (process.env.PATH) env.PATH = process.env.PATH;
