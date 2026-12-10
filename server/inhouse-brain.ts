@@ -277,7 +277,7 @@ export function brainLock(root: string): { held: boolean; since: string | null }
 }
 
 export function changedPaths(root: string, sha: string): string[] {
-  const result = git(root, ["show", "--name-only", "--format=", sha]);
+  const result = git(root, ["show", "--no-renames", "--name-only", "--format=", sha]);
   return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
 }
 

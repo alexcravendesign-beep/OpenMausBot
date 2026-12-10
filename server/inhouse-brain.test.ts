@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -215,6 +215,11 @@ describe("the brain MCP server", () => {
     const ruleChange = (saveBrainPage(root, { path: "Rules/hard-rules.md", content: "# Hard rules\n\nNick's rule.\n", author: { name: "Nick" } }), gitOut(root, "rev-parse", "HEAD"));
     expect(await call(handle, "brain_undo", { commit: ruleChange })).toMatchObject({ isError: true });
     expect(readFileSync(join(root, "Rules/hard-rules.md"), "utf8")).toContain("Nick's rule.");
+    gitOut(root, "mv", "Rules/hard-rules.md", "old-rules.md");
+    gitOut(root, "-c", "user.name=Nick", "-c", "user.email=nick@example.com", "commit", "-qm", "move the rules");
+    expect(await call(handle, "brain_undo", { commit: gitOut(root, "rev-parse", "HEAD") })).toMatchObject({ isError: true });
+    expect(existsSync(join(root, "Rules/hard-rules.md"))).toBe(false);
+    gitOut(root, "-c", "user.name=Nick", "-c", "user.email=nick@example.com", "revert", "--no-edit", "HEAD");
     await call(handle, "brain_get", { path: "Brands/fridgesmart.md" });
     await call(handle, "brain_save", { path: "Brands/fridgesmart.md", content: "# FridgeSmart\n\nNavy only.\n" });
     expect(readFileSync(activity, "utf8").trim().split("\n").map((line) => JSON.parse(line))).toEqual([
