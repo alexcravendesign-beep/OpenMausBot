@@ -53,7 +53,7 @@ const pageWrite = z.object({ path: z.string().max(300), content: z.string().max(
 
 export function createInhouseBrain(deps: InhouseBrainDeps) {
   const packsDir = join(deps.dataDir, "packs");
-  let ready: { dir: string } | { error: string } | null = null;
+  let ready: { dir: string } | { error: string; at: number } | null = null;
   let lastSync: (BrainSyncResult & { at: string }) | null = null;
   let timer: NodeJS.Timeout | null = null;
 
@@ -76,7 +76,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     const now = settings();
     if (!now.enabled) return null;
     if (ready && "dir" in ready && ready.dir === now.dir) return now.dir;
-    if (ready && "error" in ready) return null;
+    if (ready && "error" in ready && Date.now() - ready.at < 60_000) return null;
     try {
       const empty = !existsSync(now.dir) || readdirSync(now.dir).length === 0;
       if (empty && now.remote) cloneBrain(now.dir, { url: now.remote, branch: now.branch, token: now.token ?? undefined });
@@ -84,7 +84,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
       ready = { dir: now.dir };
       return now.dir;
     } catch (error) {
-      ready = { error: error instanceof Error ? error.message : String(error) };
+      ready = { error: error instanceof Error ? error.message : String(error), at: Date.now() };
       deps.log?.(`brain: ${ready.error}`);
       return null;
     }

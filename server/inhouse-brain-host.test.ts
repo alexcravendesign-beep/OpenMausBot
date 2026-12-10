@@ -97,6 +97,16 @@ describe("the team brain in the app", () => {
     brain.stop();
   });
 
+  it("starts a new brain for an empty remote and pushes it on the first sync", async () => {
+    const remote = join(temp(), "empty.git");
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const { brain, call } = host();
+    expect((await call("PUT", "/api/brain/settings", { enabled: true, remote }))!.body).toMatchObject({ ready: true, error: null });
+    expect(brain.syncNow().state).toBe("pushed");
+    expect(spawnSync("git", ["--git-dir", remote, "log", "--format=%s", "main"], { encoding: "utf8" }).stdout.trim()).toBe("brain: start");
+    brain.stop();
+  });
+
   it("refuses anyone but the owner and a remote carrying its credentials", async () => {
     const { call } = host();
     expect(await call("GET", "/api/brain", undefined, STRANGER)).toMatchObject({ status: 403 });
