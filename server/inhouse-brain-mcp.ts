@@ -2,7 +2,7 @@
 // the calling bot's name; a pack tool runs its declared command without a shell, each input a separate argument.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 import {
   BrainRefusal, brainHistory, brainMap, lessonAreas, learnLesson, readBrainPage, readLessons, revertBrainCommit, saveBrainPage, searchBrain,
@@ -29,6 +29,7 @@ export const BRAIN_TOOLS: readonly ToolDef[] = [
 
 export interface PackTool extends ToolDef {
   pack: string;
+  packDir: string;
   dir: string;
   command: string[];
   timeoutSeconds: number;
@@ -37,12 +38,22 @@ export interface PackTool extends ToolDef {
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Every installed pack's `tools/<tool>/tool.json`; a malformed one, or one whose name is taken, is left out. */
+function packToolsFolder(packDir: string): string {
+  try {
+    const { tools } = JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8")) as { tools?: unknown };
+    if (typeof tools === "string" && tools.trim() && !isAbsolute(tools) && !tools.split(/[\\/]/).includes("..")) return tools.trim();
+  } catch {
+    return "tools";
+  }
+  return "tools";
+}
+
 export function loadPackTools(packsDir: string | undefined): PackTool[] {
   if (!packsDir || !existsSync(packsDir)) return [];
   const taken = new Set(BRAIN_TOOLS.map((tool) => tool.name));
   const tools: PackTool[] = [];
   for (const pack of readdirSync(packsDir).sort()) {
-    const root = join(packsDir, pack, "tools");
+    const root = join(packsDir, pack, packToolsFolder(join(packsDir, pack)));
     if (!existsSync(root)) continue;
     for (const entry of readdirSync(root).sort()) {
       const dir = join(root, entry);
@@ -53,7 +64,7 @@ export function loadPackTools(packsDir: string | undefined): PackTool[] {
         if (typeof description !== "string" || !Array.isArray(command) || !command.length || !command.every((part) => typeof part === "string")) continue;
         taken.add(name);
         tools.push({
-          name, description: description.slice(0, 1000), pack, dir, command: command as string[],
+          name, description: description.slice(0, 1000), pack, packDir: join(packsDir, pack), dir, command: command as string[],
           inputSchema: input && typeof input === "object" ? input as Record<string, unknown> : obj({}),
           timeoutSeconds: typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? Math.min(timeoutSeconds, 3600) : 300,
         });
@@ -66,7 +77,7 @@ export function loadPackTools(packsDir: string | undefined): PackTool[] {
 }
 
 /** The command with each `{name}` replaced by that input; an argument that is only a `{name}` with no value is dropped. */
-export function packToolArgv(tool: Pick<PackTool, "command" | "dir">, input: Record<string, unknown>): string[] {
+export function packToolArgv(tool: Pick<PackTool, "command" | "dir" | "packDir">, input: Record<string, unknown>): string[] {
   const value = (key: string): string | undefined => {
     const raw = input[key];
     if (raw === undefined || raw === null || raw === "") return undefined;
@@ -81,7 +92,7 @@ export function packToolArgv(tool: Pick<PackTool, "command" | "dir">, input: Rec
   const program = argv[0]!;
   if (program.startsWith("./") || program.startsWith("../")) {
     const full = resolve(tool.dir, program);
-    if (!full.startsWith(resolve(tool.dir, ".."))) throw new BrainRefusal("A pack tool's program must sit inside its pack.");
+    if (!full.startsWith(resolve(tool.packDir) + sep)) throw new BrainRefusal("A pack tool's program must sit inside its pack.");
     argv[0] = full;
   } else if (isAbsolute(program)) {
     throw new BrainRefusal("A pack tool names its program by a name on PATH or a path inside its pack.");
@@ -96,7 +107,7 @@ function runPackTool(tool: PackTool, input: Record<string, unknown>, env: NodeJS
   return new Promise((done) => {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd: tool.dir, stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...env, OMB_PACK_DIR: join(tool.dir, "..", ".."), OMB_TOOL_INPUT: JSON.stringify(input) },
+      env: { ...process.env, ...env, OMB_PACK_DIR: tool.packDir, OMB_TOOL_INPUT: JSON.stringify(input) },
     });
     let out = "", err = "";
     const timer = setTimeout(() => child.kill("SIGTERM"), tool.timeoutSeconds * 1000);

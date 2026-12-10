@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { BrainConfig } from "./inhouse-brain-config.ts";
 import { createInhouseBrain } from "./inhouse-brain-host.ts";
+import { parsePackageDocument } from "../shared/package-format.ts";
+import { writeShareFolder } from "../shared/share-folder.ts";
 import { createPacks, PACK_FORMAT } from "./inhouse-packs.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteContext } from "./routes/pass.ts";
@@ -18,6 +20,16 @@ const gitOut = (root: string, ...args: string[]) => spawnSync("git", args, { cwd
 const put = (root: string, path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
 const OWNER = { kind: "loopback" } as RequestAuth;
 
+const TEAM = {"format": "openmaus.package", "version": 2, "package": {"id": "demo-cooling-team", "release": "1.0.0", "name": "Demo Cooling team", "team": {"name": "Demo Cooling", "brief": "We sell commercial fridges.", "leader": "video"}, "agents": [{"key": "video", "name": "Video Bot", "title": "Video maker", "soul": "You make product videos.\n", "appearance": {"color": "purple"}}, {"key": "office", "name": "Office Bot", "title": "Office", "soul": "You run the office.\n", "appearance": {"color": "cyan"}}], "tagline": "A two-bot cooling sales team.", "summary": "Video and office bots for a fridge seller.", "category": "Sales", "author": {"name": "Demo"}, "license": "Proprietary", "outcomes": ["Product videos."], "setupMinutes": 5, "requirements": {"apps": [], "capabilities": []}}};
+
+function teamDocument(key: string, name: string) {
+  const document = structuredClone(TEAM);
+  document.package.id = `${key}-team`;
+  document.package.team = { name, brief: "We sell commercial fridges.", leader: key };
+  document.package.agents = [{ key, name, title: "Office", soul: "You run the office.\n", appearance: { color: "cyan" } }];
+  return document;
+}
+
 function pack(overrides: Record<string, unknown> = {}): string {
   const dir = temp();
   put(dir, "pack.json", JSON.stringify({
@@ -26,7 +38,7 @@ function pack(overrides: Record<string, unknown> = {}): string {
     everyBotRules: "Quote prices from the datasheet only.", emailDomains: ["cooling.example"],
     questions: [{ id: "trading-name", question: "What name does the company trade under?" }], ...overrides,
   }));
-  put(dir, "team.json", JSON.stringify({ format: "openmaus.package" }));
+  put(dir, "team.json", JSON.stringify(TEAM));
   put(dir, "brain/Rules/hard-rules.md", "---\nalways: true\n---\n# Hard rules\n\nNever invent a stock level.\n");
   put(dir, "brain/Brands/acme.md", "# Acme\n\nAcme chillers ship in white.\n");
   put(dir, "brain/Scripts/ignored.sh", "echo not a page\n");
@@ -40,11 +52,16 @@ function setup() {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const calls = { teams: 0, profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
+  const calls = { teams: 0, imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
     brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains),
-    importTeam: async () => { calls.teams += 1; return { section: "Cooling", bots: 3 }; },
+    importTeam: async (folder) => {
+      calls.teams += 1;
+      if (folder.kind !== "package") throw new Error("not a package");
+      calls.imported.push(`${folder.scope}:${folder.document.package.agents.map((agent) => agent.name).join(",")}`);
+      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length };
+    },
     addBrowserProfiles: (profiles) => { calls.profiles.push(...profiles); return profiles.map((profile) => profile.id); },
     assignBrowserProfile: (bot, id) => (bot === "Video" ? (calls.assigned.push(`${bot}:${id}`), null) : "no bot has that name"),
     everyBotRules: () => calls.rules, setEveryBotRules: (text) => { calls.rules = text; },
@@ -65,7 +82,7 @@ describe("packs", () => {
     expect(installed!.status).toBe(201);
     expect(installed!.body).toMatchObject({
       id: "cooling", version: "1", brain: { added: ["Brands/acme.md"], updated: ["Rules/hard-rules.md"], kept: [] },
-      skills: { added: ["quote-writer"] }, team: { added: true, section: "Cooling", bots: 3 },
+      skills: { added: ["quote-writer"] }, teams: [{ path: "team.json", added: true, section: "Demo Cooling", bots: 2 }],
       browserProfiles: { added: ["flow"], assigned: ["Video → flow"], failed: ["Nobody: no bot has that name"] },
       everyBotRules: "set", tools: ["stock_check"], questions: 1,
     });
@@ -75,7 +92,7 @@ describe("packs", () => {
     expect(gitOut(brainDir(), "log", "-1", "--format=%an|%s")).toBe("Cooling Co pack|pack(cooling): version 1");
     expect(gitOut(brainDir(), "ls-files")).not.toContain("Scripts/ignored.sh");
     expect(readSkillLibraryIndex(join(dataDir, "skills-library"))["quote-writer"]).toMatchObject({ source: "pack:cooling", everyBot: true, reviewState: "approved" });
-    expect((await call("GET", "/api/packs"))!.body.packs).toMatchObject([{ id: "cooling", name: "Cooling Co", tools: ["stock_check"], team: { section: "Cooling", bots: 3 } }]);
+    expect((await call("GET", "/api/packs"))!.body.packs).toMatchObject([{ id: "cooling", name: "Cooling Co", tools: ["stock_check"], teams: [{ path: "team.json", section: "Demo Cooling", bots: 2 }] }]);
   });
 
   it("updates what the customer left alone and keeps what they changed", async () => {
@@ -89,7 +106,7 @@ describe("packs", () => {
     put(source, "skills/quote-writer/SKILL.md", "---\nname: quote-writer\ndescription: Write a customer quote from the current price list.\n---\n# Quote writer\n");
     put(source, "pack.json", readFileSync(join(source, "pack.json"), "utf8").replace('"version":"1"', '"version":"2"'));
     const updated = await call("POST", "/api/packs/cooling/update", {});
-    expect(updated!.body).toMatchObject({ version: "2", brain: { added: [], updated: ["Rules/hard-rules.md"], kept: ["Brands/acme.md"] }, skills: { updated: ["quote-writer"] }, team: { added: false }, everyBotRules: "kept" });
+    expect(updated!.body).toMatchObject({ version: "2", brain: { added: [], updated: ["Rules/hard-rules.md"], kept: ["Brands/acme.md"] }, skills: { updated: ["quote-writer"] }, teams: [{ path: "team.json", added: false }], everyBotRules: "kept" });
     expect(calls.teams).toBe(1);
     expect(readFileSync(join(brainDir(), "Brands/acme.md"), "utf8")).toContain("grey");
     expect(readFileSync(join(dataDir, "skills-library", "skills", "quote-writer", "SKILL.md"), "utf8")).toContain("current price list");
@@ -114,6 +131,21 @@ describe("packs", () => {
     expect(await call("GET", "/api/packs", undefined, { kind: "session" } as RequestAuth)).toMatchObject({ status: 403 });
     expect(await call("POST", "/api/packs/missing/update", {})).toMatchObject({ status: 404 });
     expect(spawnSync("ls", ["-A", join(dataDir, "packs")], { encoding: "utf8" }).stdout.trim()).toBe("");
+  });
+
+  it("adds template folders as teams and keeps the pack's own folders out of a brain at its top", async () => {
+    const source = pack({ brain: ".", brainSkip: ["Box"], tools: "Scripts/tools", team: ["team.json", "templates/office"] });
+    for (const [path, body] of Object.entries(writeShareFolder(parsePackageDocument(teamDocument("office", "Office Bot"), { trust: "file" }), "department"))) put(join(source, "templates/office"), path, String(body));
+    put(source, "Box/vm.md", "# The box\n\nOnly true on one machine.\n");
+    put(source, "Scripts/tools/stock/tool.json", JSON.stringify({ name: "stock_level", description: "Stock level", command: ["../../bin/stock"] }));
+    put(source, "Scripts/bin/stock", "#!/bin/sh\necho 4\n");
+    const { call, calls, brainDir } = setup();
+    const installed = await call("POST", "/api/packs/install", { source });
+    expect(installed).toMatchObject({ status: 201, body: { tools: ["stock_level"], teams: [{ path: "team.json", added: true }, { path: "templates/office", added: true, section: "Office Bot", bots: 1 }] } });
+    expect(calls.imported).toEqual(["department:Video Bot,Office Bot", "department:Office Bot"]);
+    const pages = gitOut(brainDir(), "ls-files");
+    expect(pages).toContain("brain/Brands/acme.md");
+    for (const left of ["Box/vm.md", "pack.json", "team.json", "templates/office/team.md", "skills/quote-writer/SKILL.md", "Scripts/tools/stock/tool.json"]) expect(pages).not.toContain(left);
   });
 
   it("installs from a git repository", async () => {

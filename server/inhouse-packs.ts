@@ -4,8 +4,10 @@
 // and skill the customer changed since.
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+
+import { readShareFolder, type ShareFolder } from "../shared/share-folder.ts";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { BrainRefusal, brainPagePath, commitPaths, isBrainScaffold, saveBrainPage, withBrainLock, type BrainAuthor } from "./inhouse-brain.ts";
@@ -13,6 +15,7 @@ import { loadPackTools } from "./inhouse-brain-mcp.ts";
 import { checkBranch, cloneBrain } from "./inhouse-brain-sync.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
+import { readFolderFromDisk } from "./share.ts";
 import { installLibrarySkill, readSkillLibraryIndex, setLibrarySkillEveryBot, updateLibrarySkill } from "./skill-library.ts";
 import { prepareSkillFolder, type SkillFolderFile } from "./skill-folder.ts";
 
@@ -31,10 +34,14 @@ export const packManifestSchema = z.object({
   name: z.string().trim().min(1).max(80),
   version: z.string().trim().max(40).optional(),
   description: z.string().trim().max(2000).optional(),
-  /** An OpenMaus package (bots, souls, rooms, routines, the team brief), added once. */
-  team: relativePath.optional(),
-  /** Folder whose files are the brain's starting pages. */
+  /** The team: OpenMaus package files (`.json`) or template folders (a `team.md` or `bot.md` with its skills), each added once. */
+  team: z.union([relativePath, z.array(relativePath).min(1).max(30)]).optional(),
+  /** Folder whose files are the brain's starting pages; the pack's team, skills and tools folders are never pages. */
   brain: relativePath.optional(),
+  /** Paths inside the pack, at or under which files are not brain pages. */
+  brainSkip: z.array(relativePath).max(50).optional(),
+  /** Folder of tool folders, each with a tool.json; "tools" when absent. */
+  tools: relativePath.optional(),
   /** Folder of skill folders, each with a SKILL.md, shared with every bot. */
   skills: relativePath.optional(),
   /** My Chrome profiles; `cdpUrl` attaches to a Chrome already running on the server, `bots` names who uses it. */
@@ -61,7 +68,7 @@ interface PackState {
   installedAt: string;
   brainFiles: Record<string, string>;
   skills: Record<string, string>;
-  team?: { section: string; bots: number };
+  teams?: Record<string, { section: string; bots: number }>;
   answers?: Record<string, string>;
 }
 
@@ -71,7 +78,7 @@ export interface PackReport {
   version?: string;
   brain: { added: string[]; updated: string[]; kept: string[] };
   skills: { added: string[]; updated: string[]; kept: string[]; failed: Array<{ name: string; error: string }> };
-  team: { added: boolean; section?: string; bots?: number; note?: string };
+  teams: Array<{ path: string; added: boolean; section: string; bots: number }>;
   browserProfiles: { added: string[]; assigned: string[]; failed: string[] };
   everyBotRules: "set" | "kept" | "none";
   tools: string[];
@@ -83,7 +90,7 @@ export interface PackDeps {
   /** The brain's folder, turning the brain on when it is off. */
   brain(): string;
   addBrainEmailDomains(domains: readonly string[]): void;
-  importTeam(document: unknown): Promise<{ section: string; bots: number }>;
+  importTeam(folder: ShareFolder): Promise<{ section: string; bots: number }>;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
   assignBrowserProfile(botName: string, profileId: string): string | null;
   everyBotRules(): string;
@@ -117,6 +124,25 @@ function insidePack(packDir: string, path: string): string {
   const full = resolve(packDir, path);
   if (full !== packDir && !full.startsWith(packDir + sep)) throw new BrainRefusal(`${path} is outside the pack.`);
   return full;
+}
+
+const packPath = (value: string) => value.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+const atOrUnder = (path: string, prefix: string) => prefix === "." || prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
+
+function teamPaths(manifest: PackManifest): string[] {
+  return manifest.team === undefined ? [] : typeof manifest.team === "string" ? [manifest.team] : manifest.team;
+}
+
+function brainSkipPaths(manifest: PackManifest): string[] {
+  return [...(manifest.brainSkip ?? []), ...teamPaths(manifest), manifest.skills, manifest.tools ?? "tools", "pack.json"]
+    .filter((path): path is string => Boolean(path)).map(packPath);
+}
+
+function readTeam(packDir: string, path: string): ShareFolder {
+  const full = insidePack(packDir, path);
+  if (lstatSync(full).isDirectory()) return readShareFolder(readFolderFromDisk(full), basename(full));
+  const name = basename(full);
+  return readShareFolder({ [name.endsWith(".json") ? "team.openmaus.json" : name]: readFileSync(full, "utf8") });
 }
 
 export function readPackManifest(dir: string): PackManifest {
@@ -153,7 +179,9 @@ export function createPacks(deps: PackDeps) {
   const seedBrain = (manifest: PackManifest, packDir: string, state: PackState, report: PackReport) => {
     if (!manifest.brain) return;
     const seedDir = insidePack(packDir, manifest.brain);
-    const files = filesUnder(seedDir);
+    const skip = brainSkipPaths(manifest);
+    const brainDir = packPath(manifest.brain);
+    const files = filesUnder(seedDir).filter((path) => !skip.some((prefix) => atOrUnder(brainDir === "." ? path : `${brainDir}/${path}`, prefix)));
     if (!files.length) return;
     const root = deps.brain();
     const author: BrainAuthor = { name: `${manifest.name} pack`, id: `pack-${manifest.id}` };
@@ -242,18 +270,19 @@ export function createPacks(deps: PackDeps) {
     const report: PackReport = {
       id: manifest.id, name: manifest.name, ...(manifest.version ? { version: manifest.version } : {}),
       brain: { added: [], updated: [], kept: [] }, skills: { added: [], updated: [], kept: [], failed: [] },
-      team: { added: false }, browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
+      teams: [], browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
       tools: loadPackTools(packsDir).filter((tool) => tool.pack === manifest.id).map((tool) => tool.name), questions: manifest.questions?.length ?? 0,
     };
     try {
       if (manifest.emailDomains?.length) deps.addBrainEmailDomains(manifest.emailDomains);
       seedBrain(manifest, packDir, state, report);
       installSkills(manifest, packDir, state, report);
-      if (manifest.team && state.team) report.team = { added: false, ...state.team, note: "The team was added on the first install; change its bots in the app." };
-      else if (manifest.team) {
-        const document = JSON.parse(readFileSync(insidePack(packDir, manifest.team), "utf8")) as unknown;
-        state.team = await deps.importTeam(document);
-        report.team = { added: true, ...state.team };
+      for (const path of teamPaths(manifest)) {
+        const added = state.teams?.[path];
+        if (added) { report.teams.push({ path, added: false, ...added }); continue; }
+        const imported = await deps.importTeam(readTeam(packDir, path));
+        state.teams = { ...state.teams, [path]: imported };
+        report.teams.push({ path, added: true, ...imported });
       }
       if (manifest.browserProfiles?.length) {
         report.browserProfiles.added = deps.addBrowserProfiles(manifest.browserProfiles.map(({ id, name, cdpUrl }) => ({ id, name, ...(cdpUrl ? { cdpUrl } : {}) })));
@@ -284,7 +313,7 @@ export function createPacks(deps: PackDeps) {
       try { manifest = readPackManifest(join(packsDir, state.id)); } catch { /* listed without its manifest */ }
       return [{
         id: state.id, name: manifest?.name ?? state.id, version: state.version ?? null, description: manifest?.description ?? "",
-        source: state.source, installedAt: state.installedAt, team: state.team ?? null,
+        source: state.source, installedAt: state.installedAt, teams: Object.entries(state.teams ?? {}).map(([path, team]) => ({ path, ...team })),
         tools: tools.filter((tool) => tool.pack === state.id).map((tool) => tool.name),
         questions: (manifest?.questions ?? []).map((question) => ({ ...question, answer: state.answers?.[question.id] ?? "" })),
       }];
