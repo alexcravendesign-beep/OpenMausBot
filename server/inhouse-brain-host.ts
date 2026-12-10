@@ -53,7 +53,8 @@ const pageWrite = z.object({ path: z.string().max(300), content: z.string().max(
 
 export function createInhouseBrain(deps: InhouseBrainDeps) {
   const packsDir = join(deps.dataDir, "packs");
-  let ready: { dir: string } | { error: string; at: number } | null = null;
+  let ready: { dir: string } | { error: string; at: number } | { cloning: string; done: Promise<void> } | null = null;
+  let syncing: Promise<BrainSyncResult> | null = null;
   let lastSync: (BrainSyncResult & { at: string }) | null = null;
   let timer: NodeJS.Timeout | null = null;
 
@@ -71,32 +72,56 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     };
   };
 
-  /** The brain's folder once it is a git repository, cloning it from the remote when the folder is empty. */
+  const failed = (error: unknown): null => {
+    ready = { error: error instanceof Error ? error.message : String(error), at: Date.now() };
+    deps.log?.(`brain: ${ready.error}`);
+    return null;
+  };
+
+  /** The brain's folder once it is a git repository; null while it is off, failed, or still cloning from the remote in the background. */
   const root = (): string | null => {
     const now = settings();
     if (!now.enabled) return null;
     if (ready && "dir" in ready && ready.dir === now.dir) return now.dir;
+    if (ready && "cloning" in ready && ready.cloning === now.dir) return null;
     if (ready && "error" in ready && Date.now() - ready.at < 60_000) return null;
     try {
       const empty = !existsSync(now.dir) || readdirSync(now.dir).length === 0;
-      if (empty && now.remote) cloneBrain(now.dir, { url: now.remote, branch: now.branch, token: now.token ?? undefined });
+      if (empty && now.remote) {
+        const cloning = { cloning: now.dir, done: Promise.resolve() };
+        const current = () => ready === cloning;
+        cloning.done = cloneBrain(now.dir, { url: now.remote, branch: now.branch, token: now.token ?? undefined }).then(() => {
+          if (!current()) return;
+          ensureBrain(now.dir);
+          ready = { dir: now.dir };
+        }, (error: unknown) => { if (current()) failed(error); });
+        ready = cloning;
+        return null;
+      }
       ensureBrain(now.dir);
       ready = { dir: now.dir };
       return now.dir;
     } catch (error) {
-      ready = { error: error instanceof Error ? error.message : String(error), at: Date.now() };
-      deps.log?.(`brain: ${ready.error}`);
-      return null;
+      return failed(error);
     }
   };
 
-  const syncNow = (): BrainSyncResult => {
+  /** root(), after waiting out a clone in progress. */
+  const whenReady = async (): Promise<string | null> => {
     const dir = root();
+    if (dir || !ready || !("cloning" in ready)) return dir;
+    await ready.done;
+    return root();
+  };
+
+  const notReady = (): string => (ready && "error" in ready ? ready.error : ready && "cloning" in ready ? "The brain is still being copied from its remote." : "The brain is off.");
+
+  const runSync = async (): Promise<BrainSyncResult> => {
+    const dir = await whenReady();
     const now = settings();
-    if (!dir) return { state: "pending", detail: ready && "error" in ready ? ready.error : "The brain is off." };
     let result: BrainSyncResult;
     try {
-      result = syncBrain(dir, now.remote ? { url: now.remote, branch: now.branch, token: now.token ?? undefined } : null);
+      result = dir ? await syncBrain(dir, now.remote ? { url: now.remote, branch: now.branch, token: now.token ?? undefined } : null) : { state: "pending", detail: notReady() };
     } catch (error) {
       result = { state: "pending", detail: error instanceof Error ? error.message : String(error) };
     }
@@ -105,12 +130,18 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     return result;
   };
 
+  /** One sync at a time; a call during a sync shares its result. */
+  const syncNow = (): Promise<BrainSyncResult> => {
+    syncing ??= runSync().finally(() => { syncing = null; });
+    return syncing;
+  };
+
   const schedule = () => {
     if (timer) clearInterval(timer);
     timer = null;
     const now = settings();
     if (!now.enabled || !now.remote) return;
-    timer = setInterval(() => { syncNow(); }, now.syncMinutes * 60_000);
+    timer = setInterval(() => { void syncNow(); }, now.syncMinutes * 60_000);
     timer.unref();
   };
 
@@ -118,7 +149,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     const now = settings();
     const dir = root();
     return {
-      enabled: now.enabled, ready: Boolean(dir), error: ready && "error" in ready ? ready.error : null,
+      enabled: now.enabled, ready: Boolean(dir), cloning: Boolean(ready && "cloning" in ready), error: ready && "error" in ready ? ready.error : null,
       dir: now.dir, remote: now.remote, branch: now.branch, hasToken: Boolean(now.token), syncMinutes: now.syncMinutes, emailDomains: now.emailDomains, recall: now.recall,
       pages: dir ? brainPages(dir).length : 0, rules: dir ? brainRules(dir).paths : [], lastSync, history: dir ? brainHistory(dir, { limit: 10 }) : [],
     };
@@ -194,11 +225,12 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
         const parsed = settingsPatch.safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Those brain settings are not valid." });
         applySettings(parsed.data);
+        await whenReady();
         return json(res, 200, status());
       }
-      if (method === "POST" && path === "/api/brain/sync") return json(res, 200, syncNow());
+      if (method === "POST" && path === "/api/brain/sync") return json(res, 200, await syncNow());
       const dir = root();
-      if (!dir) return json(res, 409, { error: ready && "error" in ready ? ready.error : "The team brain is off. Turn it on in its settings first." });
+      if (!dir) return json(res, 409, { error: ready ? notReady() : "The team brain is off. Turn it on in its settings first." });
       const author = { name: deps.personName(auth) || "person" };
       if (method === "GET" && path === "/api/brain/search") return json(res, 200, { hits: searchBrain(dir, url.searchParams.get("q") ?? "", { limit: 20 }) });
       if (method === "GET" && path === "/api/brain/page") return json(res, 200, { path: url.searchParams.get("path"), content: readBrainPage(dir, url.searchParams.get("path")) });
@@ -222,9 +254,9 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     return PASS;
   };
 
-  const enable = (): string => {
+  const enable = async (): Promise<string> => {
     if (!settings().enabled) applySettings({ enabled: true });
-    const dir = root();
+    const dir = await whenReady();
     if (!dir) throw new BrainRefusal(ready && "error" in ready ? ready.error : "The team brain could not start.");
     return dir;
   };
@@ -236,7 +268,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
 
   return {
     settings, root, status, enable, addEmailDomains, mounts, promptPart, recall, routes, syncNow, packsDir,
-    start: () => { if (root() && settings().remote) syncNow(); schedule(); },
+    start: () => { if (settings().enabled && settings().remote) void syncNow(); schedule(); },
     stop: () => { if (timer) clearInterval(timer); timer = null; },
   };
 }

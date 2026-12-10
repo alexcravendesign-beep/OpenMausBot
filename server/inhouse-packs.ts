@@ -88,7 +88,7 @@ export interface PackReport {
 export interface PackDeps {
   dataDir: string;
   /** The brain's folder, turning the brain on when it is off. */
-  brain(): string;
+  brain(): Promise<string>;
   addBrainEmailDomains(domains: readonly string[]): void;
   importTeam(folder: ShareFolder): Promise<{ section: string; bots: number }>;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
@@ -164,26 +164,26 @@ export function createPacks(deps: PackDeps) {
   };
   const writeState = (state: PackState) => { mkdirSync(stateDir, { recursive: true }); writeFileAtomic(statePath(state.id), JSON.stringify(state, null, 2), { mode: 0o600 }); };
 
-  const stage = (source: string, branch: string | undefined, token: string | undefined): string => {
+  const stage = async (source: string, branch: string | undefined, token: string | undefined): Promise<string> => {
     mkdirSync(packsDir, { recursive: true });
     const staged = join(packsDir, `.incoming-${randomBytes(6).toString("hex")}`);
     if (isLocalSource(source)) {
       if (!existsSync(source) || !lstatSync(source).isDirectory()) throw new BrainRefusal(`${source} is not a folder.`);
       cpSync(source, staged, { recursive: true, verbatimSymlinks: true, filter: (from) => !SKIPPED_DIRS.has(from.split(sep).pop() ?? "") });
     } else {
-      cloneBrain(staged, { url: source, branch: branch ?? "main", token });
+      await cloneBrain(staged, { url: source, branch: branch ?? "main", token });
     }
     return staged;
   };
 
-  const seedBrain = (manifest: PackManifest, packDir: string, state: PackState, report: PackReport) => {
+  const seedBrain = async (manifest: PackManifest, packDir: string, state: PackState, report: PackReport) => {
     if (!manifest.brain) return;
     const seedDir = insidePack(packDir, manifest.brain);
     const skip = brainSkipPaths(manifest);
     const brainDir = packPath(manifest.brain);
     const files = filesUnder(seedDir).filter((path) => !skip.some((prefix) => atOrUnder(brainDir === "." ? path : `${brainDir}/${path}`, prefix)));
     if (!files.length) return;
-    const root = deps.brain();
+    const root = await deps.brain();
     const author: BrainAuthor = { name: `${manifest.name} pack`, id: `pack-${manifest.id}` };
     withBrainLock(root, () => {
       const changed: string[] = [];
@@ -252,7 +252,7 @@ export function createPacks(deps: PackDeps) {
   const install = async (input: { source: string; branch?: string; token?: string }): Promise<PackReport> => {
     const source = input.source.trim();
     const branch = input.branch ? checkBranch(input.branch) : undefined;
-    const staged = stage(source, branch, input.token);
+    const staged = await stage(source, branch, input.token);
     let manifest: PackManifest;
     try {
       manifest = readPackManifest(staged);
@@ -276,9 +276,9 @@ export function createPacks(deps: PackDeps) {
     };
     try {
       if (manifest.emailDomains?.length) deps.addBrainEmailDomains(manifest.emailDomains);
-      seedBrain(manifest, packDir, state, report);
+      await seedBrain(manifest, packDir, state, report);
       installSkills(manifest, packDir, state, report);
-      if (report.tools.length) deps.brain();
+      if (report.tools.length) await deps.brain();
       for (const path of teamPaths(manifest)) {
         const added = state.teams?.[path];
         if (added) { report.teams.push({ path, added: false, ...added }); continue; }
@@ -322,7 +322,7 @@ export function createPacks(deps: PackDeps) {
     });
   };
 
-  const answer = (id: string, answers: Record<string, string>, author: BrainAuthor) => {
+  const answer = async (id: string, answers: Record<string, string>, author: BrainAuthor) => {
     const state = readState(id);
     if (!state) throw new BrainRefusal(`No pack ${id} is installed.`);
     const manifest = readPackManifest(join(packsDir, id));
@@ -333,7 +333,7 @@ export function createPacks(deps: PackDeps) {
     writeState(state);
     const lines = [`---\ntitle: ${manifest.name} setup answers\nsummary: what the person setting up told the team\n---\n# ${manifest.name}: setup answers\n`];
     for (const [key, question] of known) if (next[key]) lines.push(`## ${question.question}\n\n${next[key]}\n`);
-    return saveBrainPage(deps.brain(), { path: `Company/setup-${id}.md`, content: lines.join("\n"), message: `pack(${id}): setup answers`, author });
+    return saveBrainPage(await deps.brain(), { path: `Company/setup-${id}.md`, content: lines.join("\n"), message: `pack(${id}): setup answers`, author });
   };
 
   const installBody = z.object({ source: z.string().trim().min(1).max(2048), branch: z.string().trim().max(100).optional(), token: z.string().trim().max(1024).optional() }).strict();
@@ -361,7 +361,7 @@ export function createPacks(deps: PackDeps) {
       if (method === "POST" && match?.[2] === "answers") {
         const parsed = answersBody.safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Give answers as an object of question id to text." });
-        return json(res, 200, answer(match[1]!, parsed.data.answers, { name: deps.personName(auth) || "person" }));
+        return json(res, 200, await answer(match[1]!, parsed.data.answers, { name: deps.personName(auth) || "person" }));
       }
     } catch (error) {
       if (error instanceof BrainRefusal) return json(res, 400, { error: error.message });
