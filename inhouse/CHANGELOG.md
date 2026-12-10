@@ -2,6 +2,22 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-10 — tests: test servers keep upstream wording, see no machine CLIs, and count weeks over a clock change
+
+What: (1) `verificationServerEnvironment` in `scripts/control-omb.ts` passes `OMB_SURFACE_STRICT` and
+`OMB_IMAGES_PERSON_ONLY` to the servers tests start (one line), and `server/comms.test.ts` gives its own test server
+the same two switches; (2) a test server's PATH is a folder holding only a link to this node
+(`fixtureNodeDir`, POSIX only, one temp folder per process and outside the data folder, which a workspace backup refuses to hold a link out of), not node's own folder; (3) `server/data/charts.e2e.test.ts` reads the weekly buckets'
+wall-clock times as UTC.
+Why: Nick, 10 Dec 2026: "shouldn't we be fixing the failures". (1) The six tests that expect upstream's approval sentence
+(comms, coordinated-request-replay, delta-context, long-running-chief ×2, room-coordination) ran their servers with
+the in-house team wording, because the launcher only copies an allowlist of settings and `server/testing/setup.ts`'s
+switches were not on it. (2) Where node sits in `/usr/local/bin` beside a global npm, the sealed fixture found the
+machine's `dsh` (control-omb, verification-fixture). (3) On UK time the week over 25 Oct was 7 days and an hour.
+Not changed: the 8 `deepseek-usage` and 2 `cloud-computer-background` failures are Node 24.15 only (multi-frame zstd
+returns the first frame; an aborted held fetch reports ECONNRESET). All pass on Node 24.22, and the Craven box runs
+24.22.2. Core files touched: 1 (`scripts/control-omb.ts` +17/-3). Verify: those ten files, 237 tests, pass on Node 24.22; the 357 files that start a test server pass (Node 24.22, and this Mac's 24.15 for the three whose stand-in scripts name node's path).
+
 ## 2026-12-10 — pinned panels are kept on the server, the same in every browser
 
 What: the web pages pinned beside the chat (Settings → Layout → Pinned panels) are saved in the server's config as

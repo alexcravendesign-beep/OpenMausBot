@@ -390,7 +390,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),
-      OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY, OMB_SURFACE_STRICT: process.env.OMB_SURFACE_STRICT, OMB_IMAGES_PERSON_ONLY: process.env.OMB_IMAGES_PERSON_ONLY, // in-house: upstream wording
       // The suite's shared compile cache (server/testing/setup.ts).
       ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       // A rate-limited answer is retried with backoff first: at the suite's scale (server/testing/setup.ts), not real seconds.
