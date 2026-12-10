@@ -63,15 +63,15 @@ export interface BrowserSeatDeps {
 export function createBrowserSeats(deps: BrowserSeatDeps) {
   const now = deps.now ?? Date.now, idleMs = deps.idleHandoverMs ?? BROWSER_IDLE_HANDOVER_MS, pollMs = deps.pollMs ?? POLL_MS;
   const waits = new Map<string, Promise<void>>();
-  const lastUse = new Map<string, { generation: string; at: number }>();
+  const lastUse = new Map<string, { generation: string; at: number; session: string }>();
   const handedOver = new Map<string, TurnOwner>();
 
   const handOverIfQuiet = (resource: string, session: string, waiter: TurnOwner, quietMs: number) => {
     const holder = deps.resources.blocker(resource, waiter);
     if (!holder) return;
     const seen = lastUse.get(resource);
-    if (seen?.generation !== holder.generation) { lastUse.set(resource, { generation: holder.generation, at: now() }); return; }
-    if (now() - seen.at < quietMs || deps.working(session)) return;
+    if (seen?.generation !== holder.generation) { lastUse.set(resource, { generation: holder.generation, at: now(), session: resource === browserResource(session) ? session : "" }); return; }
+    if (now() - seen.at < quietMs || deps.working(seen.session)) return;
     deps.resources.releaseOne(resource, holder);
     for (const [generation, owner] of handedOver) if (!deps.active(owner)) handedOver.delete(generation);
     handedOver.set(holder.generation, holder);
@@ -128,14 +128,14 @@ export function createBrowserSeats(deps: BrowserSeatDeps) {
           await settledWithin(wait(owner, resource, session, quietMs), deps.callWaitMs, signal);
           if (!deps.resources.owns(resource, owner)) return busy(deps.callWaitMs);
         }
-        lastUse.set(resource, { generation: owner.generation, at: now() });
+        lastUse.set(resource, { generation: owner.generation, at: now(), session });
       }
       if (handedOver.delete(owner.generation)) return BROWSER_HANDED_OVER;
       return now() - askedAt > deps.actWithinMs ? BROWSER_WAITED : null;
     },
     /** The call just answered: the quiet time a holder is allowed starts now. */
     used(owner: TurnOwner, session: string, sharedChrome?: string): void {
-      for (const { resource } of seatsFor(session, sharedChrome)) lastUse.set(resource, { generation: owner.generation, at: now() });
+      for (const { resource } of seatsFor(session, sharedChrome)) lastUse.set(resource, { generation: owner.generation, at: now(), session });
     },
   };
 }
