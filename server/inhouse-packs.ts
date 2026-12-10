@@ -337,20 +337,25 @@ export function createPacks(deps: PackDeps) {
     }
   };
 
+  const tokenFor = (id: string, source: string): string | undefined => {
+    const saved = takesToken(source) ? deps.tokens.get(id) : undefined;
+    return saved?.repo === source ? saved.token : undefined;
+  };
+
   const savedTokenFor = (source: string): string | undefined => {
     if (!takesToken(source) || !existsSync(stateDir)) return undefined;
     for (const file of readdirSync(stateDir)) {
       const state = file.endsWith(".json") ? readState(file.slice(0, -5)) : null;
-      const saved = state?.source === source ? deps.tokens.get(state.id) : undefined;
-      if (saved?.repo === source) return saved.token;
+      const saved = state?.source === source ? tokenFor(state.id, source) : undefined;
+      if (saved) return saved;
     }
     return undefined;
   };
 
-  const install = async (input: { source: string; branch?: string; token?: string }): Promise<PackReport> => {
+  const install = async (input: { source: string; branch?: string; token?: string; id?: string }): Promise<PackReport> => {
     const source = input.source.trim();
     const branch = input.branch ? checkBranch(input.branch) : undefined;
-    const saved = input.token ? undefined : savedTokenFor(source);
+    const saved = input.token ? undefined : input.id ? tokenFor(input.id, source) : savedTokenFor(source);
     const staged = await stage(source, branch, input.token ?? saved, saved !== undefined);
     let manifest: PackManifest;
     try {
@@ -510,7 +515,7 @@ export function createPacks(deps: PackDeps) {
         if (!state) return json(res, 404, { error: "That pack is not installed." });
         const parsed = updateBody.safeParse(await readBody(req) ?? {});
         if (!parsed.success) return json(res, 400, { error: "Only a token may be given." });
-        return json(res, 200, await install({ source: state.source, branch: state.branch, token: parsed.data.token }));
+        return json(res, 200, await install({ source: state.source, branch: state.branch, token: parsed.data.token, id: state.id }));
       }
       if (method === "POST" && match?.[2] === "answers") {
         const parsed = answersBody.safeParse(await readBody(req));
