@@ -94,6 +94,10 @@ describe("the team brain in the app", () => {
     expect(stored()!.token).toBe("ghp_secret_value_never_shown");
     expect((await call("GET", "/api/brain/search?q=display chillers"))!.body.hits[0].path).toBe("Company/about.md");
     expect(brain.syncNow().state).toBe("up-to-date");
+    const elsewhere = join(temp(), "elsewhere.git");
+    spawnSync("git", ["init", "-q", "--bare", elsewhere]);
+    await call("PUT", "/api/brain/settings", { remote: elsewhere });
+    expect(stored()!.token).toBeUndefined();
     brain.stop();
   });
 
