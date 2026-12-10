@@ -107,9 +107,8 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     return new Set([focus, ...out, ...back]);
   }, [focus, layout.links]);
   const found = useMemo(() => {
-    if (query.trim()) return new Set(layout.nodes.filter((node) => pageMatches(node, query)).map((node) => node.path));
-    if (group !== null) return new Set(layout.nodes.filter((node) => node.group === group).map((node) => node.path));
-    return null;
+    if (!query.trim() && group === null) return null;
+    return new Set(layout.nodes.filter((node) => (group === null || node.group === group) && (!query.trim() || pageMatches(node, query))).map((node) => node.path));
   }, [layout.nodes, query, group]);
   const busiest = useMemo(() => new Set([...layout.nodes].filter((node) => node.degree >= 3).sort((a, b) => b.degree - a.degree).slice(0, 8).map((node) => node.path)), [layout.nodes]);
   const centre = useMemo(() => {
@@ -177,7 +176,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
   };
 
   const showLabel = (path: string) => path === focus || near?.has(path) || (query.trim() !== "" && found?.has(path)) || view.scale >= 1.4 || (!near && !found && busiest.has(path));
-  const dimmed = (path: string) => (near ? !near.has(path) : found ? !found.has(path) : false);
+  const dimmed = (path: string) => path !== focus && (Boolean(near && !near.has(path)) || Boolean(found && !found.has(path)));
   const line = 1 / view.scale;
 
   return (
@@ -283,7 +282,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
           ))}
         </ul>
       </div>
-      <BrainSidePanel layout={layout} selected={selected} onSelect={setSelected} query={query} onQuery={setQuery} found={query.trim() ? found : null} />
+      <BrainSidePanel layout={layout} selected={selected} onSelect={setSelected} query={query} onQuery={setQuery} found={found} />
     </div>
   );
 }
