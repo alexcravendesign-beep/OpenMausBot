@@ -5,6 +5,7 @@ import { formatBytes, relativeTime } from "@/lib/memory";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { KEY_FIELD } from "../keys/KeyRow";
 import { Segmented, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows, SettingsTag, StatusDot, Switch } from "../SettingsPrimitives";
 
 interface SyncResult { state: string; detail?: string; at: string }
@@ -16,7 +17,7 @@ export interface BrainStatus {
   search: { mode: "semantic" | "keyword"; reason: string }; lock: { held: boolean; since: string | null };
 }
 interface Pack {
-  id: string; name: string; version: string | null; source: string;
+  id: string; name: string; version: string | null; source: string; remote: boolean; hasToken: boolean; offerBrainToken: boolean;
   teams: Array<{ path: string; section: string; bots: number; botIds?: Array<{ id: string; name: string }> }>;
 }
 type Confirm = { kind: "remove"; pack: Pack } | { kind: "restore"; commit: Commit } | null;
@@ -36,6 +37,8 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [tokenFor, setTokenFor] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
 
   const refresh = useCallback(async () => onStatus(await api<BrainStatus>("/api/brain")), [onStatus]);
   const loadPacks = useCallback(async () => setPacks((await api<{ packs: Pack[] }>("/api/packs")).packs), []);
@@ -49,6 +52,12 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
     setProblem(null);
     try { await work(); } catch (error) { setProblem(error instanceof Error ? error.message : t("brain.settings.failed")); } finally { setBusy(null); }
   };
+  const setToken = (id: string, body: Record<string, unknown> | null) => run(`token-${id}`, async () => {
+    await api(`/api/packs/${id}/token`, body ? { method: "PUT", body: JSON.stringify(body) } : { method: "DELETE" });
+    setTokenFor(null);
+    setDraft("");
+    await loadPacks();
+  });
   const save = (patch: Record<string, unknown>) => run("settings", async () => onStatus(await api<BrainStatus>("/api/brain/settings", { method: "PUT", body: JSON.stringify(patch) })));
 
   const shown = useMemo(() => bots.filter((bot) => !bot.hidden), [bots]);
@@ -156,6 +165,30 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
                       </button>
                       <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => setConfirm({ kind: "remove", pack })}>{t("brain.settings.remove")}</button>
                     </div>
+                    {pack.remote && (tokenFor === pack.id ? (
+                      <form className="flex flex-col gap-1.5" data-brain-pack-token-form={pack.id}
+                        onSubmit={(event) => { event.preventDefault(); if (draft.trim()) void setToken(pack.id, { token: draft.trim() }); }}>
+                        <div className="flex items-center gap-2">
+                          <input type="password" autoComplete="off" spellCheck={false} autoFocus className={KEY_FIELD} value={draft}
+                            aria-label={t("brain.settings.tokenLabel", { name: pack.name })} placeholder={t("brain.settings.tokenPlaceholder")}
+                            onChange={(event) => setDraft(event.target.value)} />
+                          <button type="submit" className="ui-button ui-button-sm" disabled={!draft.trim() || busy !== null}>{busy === `token-${pack.id}` ? t("brain.settings.tokenChecking") : t("brain.settings.tokenSave")}</button>
+                          <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => { setTokenFor(null); setDraft(""); }}>{t("common.cancel")}</button>
+                        </div>
+                        <p className="text-[12px] text-ink-secondary">{t("brain.settings.tokenHint")}</p>
+                      </form>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2 text-[13px]" data-brain-pack-token={pack.hasToken ? "saved" : "none"}>
+                        <span className="min-w-0 flex-1 text-ink-secondary">{pack.hasToken ? <SettingsTag>{t("brain.settings.tokenSaved")}</SettingsTag> : t("brain.settings.noToken")}</span>
+                        {pack.offerBrainToken && (
+                          <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => void setToken(pack.id, { useBrainToken: true })}>{t("brain.settings.useBrainToken")}</button>
+                        )}
+                        <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => { setTokenFor(pack.id); setDraft(""); }}>
+                          {pack.hasToken ? t("brain.settings.tokenReplace") : t("brain.settings.tokenAdd")}
+                        </button>
+                        {pack.hasToken && <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => void setToken(pack.id, null)}>{t("brain.settings.tokenRemove")}</button>}
+                      </div>
+                    ))}
                     {created.length > 0 && (
                       <ul className="flex flex-col gap-0.5 text-[12px]" aria-label={t("brain.settings.packBots", { name: pack.name })}>
                         {created.map((bot) => <li key={bot.id} className="flex gap-2"><span className="text-ink">{bot.name}</span><code className="text-ink-secondary">{bot.id}</code></li>)}

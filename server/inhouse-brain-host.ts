@@ -12,7 +12,7 @@ import {
   revertBrainCommit, saveBrainPage, searchBrain,
 } from "./inhouse-brain.ts";
 import type { BrainActivity } from "./inhouse-brain-mcp.ts";
-import { brainConfigSchema, type BrainConfig } from "./inhouse-brain-config.ts";
+import { brainConfigSchema, type BrainConfig, type PackToken } from "./inhouse-brain-config.ts";
 import { checkBranch, checkRemoteUrl, cloneBrain, syncBrain, type BrainSyncResult } from "./inhouse-brain-sync.ts";
 import { AGENTS_NODE_FLAG, resolveProxy } from "./proxy-paths.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -367,6 +367,20 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     return PASS;
   };
 
+  const packTokens = {
+    get: (id: string): PackToken | undefined => deps.config()?.packTokens?.[id],
+    set: (id: string, entry: PackToken | null): void => {
+      const next: BrainConfig = { ...deps.config() };
+      const tokens = { ...next.packTokens };
+      if (entry) tokens[id] = entry;
+      else delete tokens[id];
+      if (Object.keys(tokens).length) next.packTokens = tokens;
+      else delete next.packTokens;
+      deps.save(brainConfigSchema.parse(next));
+    },
+    brain: (): { remote: string | null; token: string | null } => ({ remote: settings().remote, token: settings().token }),
+  };
+
   const enable = async (): Promise<string> => {
     if (!settings().enabled) applySettings({ enabled: true });
     const dir = await whenReady();
@@ -380,7 +394,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
   };
 
   return {
-    settings, root, status, enable, addEmailDomains, mounts, promptPart, recall, routes, syncNow, packsDir, emit,
+    settings, root, status, enable, addEmailDomains, packTokens, mounts, promptPart, recall, routes, syncNow, packsDir, emit,
     start: () => { if (settings().enabled && settings().remote && settings().syncMinutes !== 0) void syncNow(); schedule(); },
     stop: () => {
       if (timer) clearInterval(timer);

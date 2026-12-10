@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import type { BrainConfig } from "./inhouse-brain-config.ts";
 import { createInhouseBrain } from "./inhouse-brain-host.ts";
 import { parsePackageDocument } from "../shared/package-format.ts";
 import { writeShareFolder } from "../shared/share-folder.ts";
+import { isAccessRefusal } from "./inhouse-brain-sync.ts";
 import { createPacks, PACK_FORMAT } from "./inhouse-packs.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteContext } from "./routes/pass.ts";
@@ -51,6 +52,19 @@ function pack(overrides: Record<string, unknown> = {}): string {
   return dir;
 }
 
+function gitPack(): string {
+  const source = pack();
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: source });
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"], { cwd: source });
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pack"], { cwd: source });
+  return source;
+}
+
+function filesHolding(dir: string, text: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name)).filter((path) => readFileSync(path, "latin1").includes(text));
+}
+
 function setup() {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
@@ -58,7 +72,7 @@ function setup() {
   const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
-    brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains),
+    brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains), tokens: brain.packTokens,
     importTeam: async (folder) => {
       calls.teams += 1;
       if (folder.kind !== "package") throw new Error("not a package");
@@ -78,7 +92,7 @@ function setup() {
     const out = await packs.routes({ req: {}, res: {}, url: new URL(`http://host${path}`), path, method, auth, json: (_r: unknown, status: number, value: unknown) => { answer = { status, body: value }; }, readBody: async () => body } as unknown as RouteContext);
     return out === PASS ? null : answer!;
   };
-  return { dataDir, brain, packs, calls, call, brainDir: () => join(dataDir, "brain") };
+  return { dataDir, brain, packs, calls, call, brainDir: () => join(dataDir, "brain"), brainConfig: () => brainConfig };
 }
 
 describe("packs", () => {
@@ -195,11 +209,38 @@ describe("packs", () => {
   });
 
   it("installs from a git repository", async () => {
-    const source = pack();
-    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: source });
-    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"], { cwd: source });
-    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pack"], { cwd: source });
+    const source = gitPack();
     const { call } = setup();
     expect(await call("POST", "/api/packs/install", { source: `file://${source}` })).toMatchObject({ status: 201, body: { id: "cooling", tools: ["stock_check"] } });
+  });
+
+  it("keeps one token per pack beside the brain's, keyed to its repo, never shown or written elsewhere, and drops it with the pack", async () => {
+    const source = `file://${gitPack()}`;
+    const { call, dataDir, brainConfig } = setup();
+    const token = "github_pat_packonly0123456789";
+    await call("POST", "/api/packs/install", { source, token });
+    expect(brainConfig()?.packTokens).toEqual({ cooling: { repo: source, token } });
+    const listed = (await call("GET", "/api/packs"))!.body.packs[0];
+    expect(listed).toMatchObject({ remote: true, hasToken: true, offerBrainToken: false });
+    expect(JSON.stringify(listed)).not.toContain(token);
+    expect(filesHolding(dataDir, token)).toEqual([]);
+    expect(await call("POST", "/api/packs/cooling/update", {})).toMatchObject({ status: 200 });
+    expect(await call("DELETE", "/api/packs/cooling/token")).toEqual({ status: 200, body: { id: "cooling", hasToken: false } });
+    expect(brainConfig()?.packTokens).toBeUndefined();
+    expect(await call("PUT", "/api/packs/cooling/token", { useBrainToken: true })).toMatchObject({ status: 400, body: { error: "The brain has no token saved." } });
+    expect(await call("PUT", "/api/packs/cooling/token", { token: "github_pat_replaced" })).toEqual({ status: 200, body: { id: "cooling", hasToken: true } });
+    expect(await call("PUT", "/api/packs/cooling/token", { token: "x", value: 1 })).toMatchObject({ status: 400 });
+    expect(await call("DELETE", "/api/packs/cooling")).toMatchObject({ status: 200 });
+    expect(brainConfig()?.packTokens).toBeUndefined();
+  });
+
+  it("offers the brain's token for a pack on the brain's host, takes no token for a folder, and names a refused token", async () => {
+    const { call, brain } = setup();
+    await call("POST", "/api/packs/install", { source: pack() });
+    expect((await call("GET", "/api/packs"))!.body.packs[0]).toMatchObject({ remote: false, hasToken: false, offerBrainToken: false });
+    expect(await call("PUT", "/api/packs/cooling/token", { token: "abc" })).toMatchObject({ status: 400, body: { error: "A pack from a folder needs no token." } });
+    expect(brain.packTokens.brain()).toEqual({ remote: null, token: null });
+    for (const line of ["fatal: Authentication failed for 'https://github.com/a/b.git/'", "remote: Repository not found.", "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "The requested URL returned error: 403"]) expect(isAccessRefusal(line)).toBe(true);
+    expect(isAccessRefusal("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")).toBe(false);
   });
 });

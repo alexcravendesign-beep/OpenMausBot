@@ -64,6 +64,16 @@ export async function cloneBrain(root: string, remote: BrainRemote): Promise<voi
   throw new BrainRefusal(`The brain could not be copied from ${url}: ${why}`);
 }
 
+/** Why the remote refused to list its branches with `token`, or null when it answered. */
+export async function remoteRefusal(cwd: string, url: string, token?: string): Promise<string | null> {
+  const result = await gitAsync(cwd, ["ls-remote", "--heads", "--", checkRemoteUrl(url)], { env: remoteEnv(token), timeoutMs: 60_000 });
+  return result.status === 0 ? null : scrub(result.stderr || result.error?.message, token) || "no answer";
+}
+
+/** git's words when an HTTPS host turned the credentials away; GitHub answers "not found" for a private repo it will not show. */
+export const isAccessRefusal = (why: string): boolean =>
+  /authentication failed|could not read username|terminal prompts disabled|repository not found|access denied|permission denied|returned error: 40[134]/i.test(why);
+
 async function setBrainRemote(root: string, url: string): Promise<void> {
   const has = (await gitAsync(root, ["remote", "get-url", "origin"])).status === 0;
   const result = await gitAsync(root, has ? ["remote", "set-url", "origin", checkRemoteUrl(url)] : ["remote", "add", "origin", checkRemoteUrl(url)]);

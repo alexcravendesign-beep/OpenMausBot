@@ -43,7 +43,13 @@ Installing again updates: new pages and skills arrive, a page or skill changed o
 reported, a team already added is not added again.
 
     openmausbot pack install SOURCE [--branch B] [--token-env NAME]
-    openmausbot pack update ID | remove ID [--dry-run] [--yes] | list | answer ID --set QUESTION=TEXT
+    openmausbot pack update ID [--token-env NAME] | remove ID [--dry-run] [--yes] | list | answer ID --set QUESTION=TEXT
+
+A pack from a private repo needs a read-only token for that repo only (on GitHub, a fine-grained token with
+Contents: Read-only). The token given at install or update, or in Brain settings under Packs, is checked against the
+repo and kept in `config.json` beside the brain's own token, one per pack, for that repo only. It is never written to
+the pack's folder, its state file, the brain or a log, never shown again, and goes when the pack is removed. Settings
+offers the brain's token when the pack is on the same host, and keeps it only if it can read the pack's repo.
 
 ## Flow through a signed-in Chrome
 Start Chrome on the server with its own profile folder and `--remote-debugging-port=9333`, sign in to Google Flow in

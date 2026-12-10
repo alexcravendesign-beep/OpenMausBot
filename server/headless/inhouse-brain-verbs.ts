@@ -89,7 +89,7 @@ export async function packVerb(ctx: VerbContext): Promise<VerbOutcome> {
   switch (ctx.verb) {
     case "pack list": {
       const { packs } = await client.json<{ packs: Rec[] }>("/api/packs");
-      return done({ packs }, packs.length ? packs.map((pack) => `${pack.id} · ${pack.name} ${pack.version ?? ""} · ${pack.source}`) : ["no packs installed"]);
+      return done({ packs }, packs.length ? packs.map((pack) => `${pack.id} · ${pack.name} ${pack.version ?? ""} · ${pack.source}${pack.hasToken ? " · token saved" : ""}`) : ["no packs installed"]);
     }
     case "pack install": {
       const token = tokenFrom(ctx);
