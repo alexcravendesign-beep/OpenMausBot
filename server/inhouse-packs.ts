@@ -259,7 +259,7 @@ function findManifests(root: string): string[] {
 function usedPaths(manifest: PackManifest, folder: string): string[] {
   const commands = (manifest.commands ?? []).map((command) => command.path);
   const cwds = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => (entry.cwd ? [entry.cwd] : []));
-    const named = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => entry.run.flatMap((part) => [...part.matchAll(/\{root\}\/([^\s{}]+)/g)].map((hit) => hit[1]!)));
+  const named = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => entry.run.flatMap((part) => [...part.matchAll(/\{root\}\/([^\s{}]+)/g)].map((hit) => hit[1]!)));
   const skills = manifest.skills && manifest.skillsOnly ? manifest.skillsOnly.map((name) => `${manifest.skills}/${name}`) : [manifest.skills];
   const topics = manifest.topics && manifest.topicsOnly ? [...manifest.topicsOnly, SHARED_TOPICS].map((bot) => `${manifest.topics}/${bot}`) : [manifest.topics];
   return [folder, ...skills, ...topics, manifest.tools, ...teamPaths(manifest), ...commands, ...cwds, ...named]
@@ -522,7 +522,7 @@ export function createPacks(deps: PackDeps) {
     const owned = (manifest.browserProfiles ?? []).filter((profile) => profile.cdpUrl && state.browserProfiles?.includes(profile.id));
     if (!owned.length || !deps.setBrowserCdpUrls) return;
     const { env } = await runSpecFor(id, manifest, state), places = placesOf(id, state.pack);
-        const answered = (value: string) => [...value.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].every(([, key]) => Boolean(places[key as keyof typeof places] ?? env[key!]));
+    const answered = (value: string) => [...value.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].every(([, key]) => Boolean(places[key as keyof typeof places] ?? env[key!]));
     const ready = owned.filter((profile) => answered(profile.cdpUrl!));
     if (ready.length) deps.setBrowserCdpUrls(Object.fromEntries(ready.map((profile) => [profile.id, expand(profile.cdpUrl!, places, env)])));
   };
@@ -699,7 +699,7 @@ export function createPacks(deps: PackDeps) {
       if (missing.length) throw new BrainRefusal(`${manifest.name} needs the ${missing.join(", ")} pack${missing.length > 1 ? "s" : ""}. Install ${missing.length > 1 ? "them" : "it"} first.`);
       for (const command of manifest.commands ?? []) {
         const owner = installedIds().find((other) => other !== manifest.id && readState(other)?.commands?.includes(command.name));
-                if (owner) throw new BrainRefusal(`${manifest.name} brings the command ${command.name}, which the ${owner} pack already has. Remove that pack first or rename the command.`);
+        if (owner) throw new BrainRefusal(`${manifest.name} brings the command ${command.name}, which the ${owner} pack already has. Remove that pack first or rename the command.`);
       }
       if (usesRuntime(manifest)) runtime();
       prunePack(staged, manifest, folder ?? "");
