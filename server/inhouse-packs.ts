@@ -129,6 +129,8 @@ const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).diges
 const isLocalSource = (source: string) => isAbsolute(source) && !source.startsWith("//");
 const hostOf = (source: string): string | null => { try { return /^https:\/\//i.test(source) ? new URL(source).host.toLowerCase() : null; } catch { return null; } };
 const refusedBy = (source: string) => hostOf(source) ?? "The repo";
+/** Only an https:// remote carries the token (as an HTTP header); SSH and folder sources use the machine's own access. */
+const takesToken = (source: string) => hostOf(source) !== null;
 
 /** Regular files under `dir`, by path relative to it; links and oversized files are left out. */
 function filesUnder(dir: string, limit = SEED_MAX_FILES): string[] {
@@ -336,7 +338,7 @@ export function createPacks(deps: PackDeps) {
   };
 
   const savedTokenFor = (source: string): string | undefined => {
-    if (isLocalSource(source) || !existsSync(stateDir)) return undefined;
+    if (!takesToken(source) || !existsSync(stateDir)) return undefined;
     for (const file of readdirSync(stateDir)) {
       const state = file.endsWith(".json") ? readState(file.slice(0, -5)) : null;
       const saved = state?.source === source ? deps.tokens.get(state.id) : undefined;
@@ -361,7 +363,7 @@ export function createPacks(deps: PackDeps) {
     rmSync(packDir, { recursive: true, force: true });
     renameSync(staged, packDir);
     const previous = readState(manifest.id);
-    if (input.token && !isLocalSource(source)) deps.tokens.set(manifest.id, { repo: source, token: input.token });
+    if (input.token && takesToken(source)) deps.tokens.set(manifest.id, { repo: source, token: input.token });
     else if (deps.tokens.get(manifest.id) && deps.tokens.get(manifest.id)!.repo !== source) deps.tokens.set(manifest.id, null);
     const state: PackState = {
       brainFiles: {}, skills: {}, ...previous,
@@ -408,7 +410,7 @@ export function createPacks(deps: PackDeps) {
   const onBrainHost = (source: string): boolean => hostOf(source) !== null && hostOf(deps.tokens.brain().remote ?? "") === hostOf(source);
 
   const tokenState = (id: string, source: string) => {
-    const remote = !isLocalSource(source);
+    const remote = takesToken(source);
     const hasToken = remote && deps.tokens.get(id)?.repo === source;
     const offerBrainToken = remote && !hasToken && Boolean(deps.tokens.brain().token) && onBrainHost(source);
     return { remote, hasToken, offerBrainToken };
@@ -467,7 +469,7 @@ export function createPacks(deps: PackDeps) {
       deps.tokens.set(id, null);
       return [200, { id, hasToken: false }];
     }
-    if (isLocalSource(state.source)) return [400, { error: "A pack from a folder needs no token." }];
+    if (!takesToken(state.source)) return [400, { error: "Only a pack from an https:// repo takes a token. A folder or SSH address uses this computer's own access." }];
     const parsed = tokenBody.safeParse(body);
     if (!parsed.success) return [400, { error: "Give a token, or ask to use the brain's token." }];
     const reuse = "useBrainToken" in parsed.data;

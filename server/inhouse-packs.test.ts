@@ -224,7 +224,7 @@ describe("packs", () => {
   });
 
   it("keeps one token per pack beside the brain's, keyed to its repo, never shown or written elsewhere, and drops it with the pack", async () => {
-    const source = `file://${gitPack()}`;
+    const source = httpsPack();
     const { call, dataDir, brainConfig } = setup();
     const token = "github_pat_packonly0123456789";
     await call("POST", "/api/packs/install", { source, token });
@@ -240,6 +240,15 @@ describe("packs", () => {
     expect(await call("PUT", "/api/packs/cooling/token", { token: "github_pat_replaced" })).toEqual({ status: 200, body: { id: "cooling", hasToken: true } });
     expect(await call("PUT", "/api/packs/cooling/token", { token: "x", value: 1 })).toMatchObject({ status: 400 });
     expect(await call("DELETE", "/api/packs/cooling")).toMatchObject({ status: 200 });
+    expect(brainConfig()?.packTokens).toBeUndefined();
+  });
+
+  it("takes no token for a pack reached over SSH or file://, where git would not send it", async () => {
+    const { call, brainConfig } = setup();
+    await call("POST", "/api/packs/install", { source: `file://${gitPack()}`, token: "github_pat_unused" });
+    expect(brainConfig()?.packTokens).toBeUndefined();
+    expect((await call("GET", "/api/packs"))!.body.packs[0]).toMatchObject({ remote: false, hasToken: false, offerBrainToken: false });
+    expect(await call("PUT", "/api/packs/cooling/token", { token: "anything" })).toMatchObject({ status: 400 });
     expect(brainConfig()?.packTokens).toBeUndefined();
   });
 
@@ -261,7 +270,7 @@ describe("packs", () => {
     const { call, brain } = setup();
     await call("POST", "/api/packs/install", { source: pack() });
     expect((await call("GET", "/api/packs"))!.body.packs[0]).toMatchObject({ remote: false, hasToken: false, offerBrainToken: false });
-    expect(await call("PUT", "/api/packs/cooling/token", { token: "abc" })).toMatchObject({ status: 400, body: { error: "A pack from a folder needs no token." } });
+    expect(await call("PUT", "/api/packs/cooling/token", { token: "abc" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("Only a pack from an https:// repo takes a token") } });
     expect(brain.packTokens.brain()).toEqual({ remote: null, token: null });
     for (const line of ["fatal: Authentication failed for 'https://github.com/a/b.git/'", "remote: Repository not found.", "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "The requested URL returned error: 403"]) expect(isAccessRefusal(line)).toBe(true);
     expect(isAccessRefusal("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")).toBe(false);
