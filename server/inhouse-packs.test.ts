@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -97,6 +97,18 @@ describe("packs", () => {
     });
     expect(readFileSync(join(dataDir, "memory/video-bot/brand.md"), "utf8")).toContain("grey");
     expect(readFileSync(join(dataDir, "memory/office-bot/brand.md"), "utf8")).toContain("Our own colours.");
+  });
+
+  it("never copies a topic that a link in the pack points at outside it", async () => {
+    const { call, dataDir } = setup();
+    const source = pack(), outside = temp();
+    put(outside, "secret.md", "# Secret\n\nA host file.\n");
+    put(outside, "holders.json", JSON.stringify({ "secret.md": ["office-bot"] }));
+    rmSync(join(source, "topics/_shared"), { recursive: true });
+    symlinkSync(outside, join(source, "topics/_shared"));
+    const installed = await call("POST", "/api/packs/install", { source });
+    expect(installed!.body.topics.added).toEqual(["video-bot/render-steps.md"]);
+    expect(existsSync(join(dataDir, "memory/office-bot/secret.md"))).toBe(false);
   });
 
   it("installs the team, brain pages, skills, tools, browser profiles and rules a pack brings", async () => {
