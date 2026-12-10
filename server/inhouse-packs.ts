@@ -678,7 +678,7 @@ export function createPacks(deps: PackDeps) {
     const state = readState(id), manifest = installedManifest(id);
     if (!state || !manifest || !deps.runtime || !usesRuntime(manifest)) return;
     writeRunSpec(deps.dataDir, deps.runtime.node, await runSpecFor(id, manifest, state), state.commands ?? []);
-    for (const label of Object.values(state.services ?? {})) deps.runtime.services.restart(label);
+    for (const label of Object.values(state.services ?? {})) if (deps.runtime.services.status(label).state === "running") deps.runtime.services.restart(label);
   };
 
   const emptyReport = (manifest: PackManifest, programs: ProgramCheck[]): PackReport => ({

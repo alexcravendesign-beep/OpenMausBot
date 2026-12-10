@@ -79,7 +79,7 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>() };
+  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>(), restarts: [] as string[] };
   const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, cdpUrls: {} as Record<string, string>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
@@ -106,7 +106,7 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
         install: (unit) => (machine.services.set(unit.label, { ...unit, state: "running" }), { state: "running" }),
         start: (label) => (machine.services.get(label)!.state = "running", { state: "running" }),
         stop: (label) => (machine.services.get(label)!.state = "stopped", { state: "stopped" }),
-        restart: (label) => ({ state: machine.services.get(label)?.state ?? "missing" }),
+        restart: (label) => (machine.restarts.push(label), { state: machine.services.get(label)?.state ?? "missing" }),
         remove: (label) => { machine.services.delete(label); },
         status: (label) => ({ state: machine.services.get(label)?.state ?? "missing" }),
       },
@@ -478,6 +478,9 @@ describe("packs", () => {
     const label = [...machine.services.keys()].find((key) => key.endsWith("-news-relay"))!;
     expect((await call("POST", "/api/packs/news/services/relay/stop"))!.body).toEqual({ id: "relay", state: "stopped" });
     expect(machine.services.get(label)!.state).toBe("stopped");
+    machine.restarts.length = 0;
+    await call("POST", "/api/packs/news/answers", { answers: { "api-key": "another-news-key" } });
+    expect(machine.restarts, "a service the owner stopped stays stopped").toEqual([]);
 
     await expect(call("DELETE", "/api/packs/core")).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("Remove fsblog, news first") } });
     expect((await call("DELETE", "/api/packs/news"))!.status).toBe(200);
