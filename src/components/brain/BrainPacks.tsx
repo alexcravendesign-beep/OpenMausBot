@@ -146,7 +146,7 @@ export function AddPacks({ busy, run, onInstalled }: { busy: string | null; run:
       <span className="text-[14px] text-ink">{t("brain.settings.addPacks")}</span>
       <span className="text-[12px] text-ink-secondary">{t("brain.settings.addPacksHint")}</span>
       <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); if (source.trim()) void look(); }}>
-        <input className={`${KEY_FIELD} min-w-0 flex-[2]`} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false}
+        <input className={`${KEY_FIELD} min-w-0 flex-[2]`} value={source} onChange={(event) => { setSource(event.target.value); setFound(null); setChosen([]); }} spellCheck={false}
           aria-label={t("brain.settings.packSource")} placeholder={t("brain.settings.packSource")} data-brain-pack-source="" />
         <input className={`${KEY_FIELD} min-w-0 flex-1`} type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)}
           aria-label={t("brain.settings.packSourceToken")} placeholder={t("brain.settings.packSourceToken")} />
