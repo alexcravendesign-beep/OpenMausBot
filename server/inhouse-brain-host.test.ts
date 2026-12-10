@@ -101,6 +101,23 @@ describe("the team brain in the app", () => {
     brain.stop();
   });
 
+  it("drops a copy still coming from a remote the owner has since replaced, and copies the new one", async () => {
+    const remoteWith = (text: string) => {
+      const source = join(temp(), "source");
+      ensureBrain(source);
+      saveBrainPage(source, { path: "Company/about.md", content: `# About\n\n${text}\n`, author: { name: "ALEX" } });
+      const remote = join(temp(), "remote.git");
+      spawnSync("git", ["clone", "-q", "--bare", source, remote]);
+      return remote;
+    };
+    const old = remoteWith("Private pages of the old remote."), next = remoteWith("Pages of the new remote.");
+    const { brain, call } = host({ enabled: true, remote: old });
+    expect((await call("GET", "/api/brain"))!.body.cloning).toBe(true);
+    expect((await call("PUT", "/api/brain/settings", { remote: next }))!.body).toMatchObject({ ready: true, remote: next });
+    expect((await call("GET", "/api/brain/page?path=Company/about.md"))!.body.content).toContain("new remote");
+    brain.stop();
+  });
+
   it("starts a new brain for an empty remote and pushes it on the first sync", async () => {
     const remote = join(temp(), "empty.git");
     spawnSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
