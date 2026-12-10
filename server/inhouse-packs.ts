@@ -70,6 +70,9 @@ export const packManifestSchema = z.object({
 
 export type PackManifest = z.output<typeof packManifestSchema>;
 
+/** The bots a pack's team import created, with their ids. */
+export interface ImportedTeam { section: string; bots: number; botIds?: Array<{ id: string; name: string }> }
+
 interface PackState {
   id: string;
   source: string;
@@ -78,7 +81,7 @@ interface PackState {
   installedAt: string;
   brainFiles: Record<string, string>;
   skills: Record<string, string>;
-  teams?: Record<string, { section: string; bots: number }>;
+  teams?: Record<string, ImportedTeam>;
   topics?: Record<string, string>;
   answers?: Record<string, string>;
 }
@@ -102,7 +105,7 @@ export interface PackDeps {
   /** The brain's folder, turning the brain on when it is off. */
   brain(): Promise<string>;
   addBrainEmailDomains(domains: readonly string[]): void;
-  importTeam(folder: ShareFolder): Promise<{ section: string; bots: number }>;
+  importTeam(folder: ShareFolder): Promise<ImportedTeam>;
   /** The memory folder of the bot whose `botFolderName` is `folder`, and what to call once its topics are written; null when there is no such bot. */
   botMemory(folder: string): { dir: string; written(): void } | null;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
@@ -389,6 +392,14 @@ export function createPacks(deps: PackDeps) {
     });
   };
 
+  /** Drops the pack's folder, tools and update record; the bots, brain pages, skills and topics it added stay. */
+  const remove = (id: string): boolean => {
+    if (!readState(id)) return false;
+    rmSync(join(packsDir, id), { recursive: true, force: true });
+    rmSync(statePath(id), { force: true });
+    return true;
+  };
+
   const answer = async (id: string, answers: Record<string, string>, author: BrainAuthor) => {
     const state = readState(id);
     if (!state) throw new BrainRefusal(`No pack ${id} is installed.`);
@@ -417,6 +428,8 @@ export function createPacks(deps: PackDeps) {
         if (!parsed.success) return json(res, 400, { error: "Give the pack's folder or git address as source." });
         return json(res, 201, await install(parsed.data));
       }
+      const own = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})$/.exec(path);
+      if (method === "DELETE" && own) return remove(own[1]!) ? json(res, 200, { removed: own[1] }) : json(res, 404, { error: "That pack is not installed." });
       const match = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})\/(update|answers)$/.exec(path);
       if (method === "POST" && match?.[2] === "update") {
         const state = readState(match[1]!);
@@ -437,7 +450,7 @@ export function createPacks(deps: PackDeps) {
     return PASS;
   };
 
-  return { install, list, answer, routes, packsDir };
+  return { install, list, answer, remove, routes, packsDir };
 }
 
 export type Packs = ReturnType<typeof createPacks>;

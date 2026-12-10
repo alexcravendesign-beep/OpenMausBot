@@ -1,6 +1,7 @@
 // In-house: the "brain" MCP server a bot's engine starts on each turn (stdio JSON-RPC). Env, set by the harness:
 //   OMB_BRAIN_DIR  the brain's folder;  OMB_BOT_ID / OMB_BOT_NAME  who signs each commit;
-//   OMB_BRAIN_EMAIL_DOMAINS  the company's own email domains a lesson may name;  OMB_PACKS_DIR  installed packs' tools.
+//   OMB_BRAIN_EMAIL_DOMAINS  the company's own email domains a lesson may name;  OMB_PACKS_DIR  installed packs' tools;
+//   OMB_BRAIN_RULES_LOCKED=1  Rules/ is people-only;  OMB_BRAIN_ACTIVITY  the file the bot's reads and writes are noted in.
 import { brainMcp, type JsonRpc } from "./inhouse-brain-mcp.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 

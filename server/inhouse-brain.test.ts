@@ -206,6 +206,32 @@ describe("the brain MCP server", () => {
     expect((await call(handle, "echo_sku", { sku: "HR200" })).content[0]!.text.trim()).toBe("args:--sku HR200 bot:Craven Blogs");
   });
 
+  it("keeps Rules/ to people when the team says so, and notes the pages a bot read and wrote", async () => {
+    const root = brain();
+    const activity = join(temp(), "activity.jsonl");
+    const handle = brainMcp({ OMB_BRAIN_DIR: root, OMB_BOT_NAME: "ALEX", OMB_BRAIN_RULES_LOCKED: "1", OMB_BRAIN_ACTIVITY: activity });
+    expect(await call(handle, "brain_save", { path: "Rules/hard-rules.md", content: "# Hard rules\n\nAnything goes.\n" })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("people only") }] });
+    expect(readFileSync(join(root, "Rules/hard-rules.md"), "utf8")).not.toContain("Anything goes");
+    const ruleChange = (saveBrainPage(root, { path: "Rules/hard-rules.md", content: "# Hard rules\n\nNick's rule.\n", author: { name: "Nick" } }), gitOut(root, "rev-parse", "HEAD"));
+    expect(await call(handle, "brain_undo", { commit: ruleChange })).toMatchObject({ isError: true });
+    expect(readFileSync(join(root, "Rules/hard-rules.md"), "utf8")).toContain("Nick's rule.");
+    await call(handle, "brain_get", { path: "Brands/fridgesmart.md" });
+    await call(handle, "brain_save", { path: "Brands/fridgesmart.md", content: "# FridgeSmart\n\nNavy only.\n" });
+    expect(readFileSync(activity, "utf8").trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      { kind: "read", by: "ALEX", paths: ["Brands/fridgesmart.md"] }, { kind: "write", by: "ALEX", paths: ["Brands/fridgesmart.md"] },
+    ]);
+    const open = brainMcp({ OMB_BRAIN_DIR: root, OMB_BOT_NAME: "ALEX" });
+    expect((await call(open, "brain_save", { path: "Rules/hard-rules.md", content: "# Hard rules\n\nALEX's fix.\n" })).isError).toBeFalsy();
+  });
+
+  it("loads only the chosen pages into every prompt when the owner picks them, and reports the block's size", () => {
+    const root = brain();
+    const chosen = brainRules(root, { only: ["Brands/fridgesmart.md"] });
+    expect(chosen.paths).toEqual(["Brands/fridgesmart.md"]);
+    expect(chosen.bytes).toBe(Buffer.byteLength(chosen.text));
+    expect(brainRules(root, { maxBytes: 10 })).toMatchObject({ cut: true });
+  });
+
   it("keeps a pack tool's program inside its pack and drops tools whose names are taken", () => {
     expect(() => packToolArgv({ command: ["/bin/sh"], dir: "/p/tools/x", packDir: "/p" }, {})).toThrow(/PATH or a path inside its pack/);
     expect(() => packToolArgv({ command: ["../../../../bin/sh"], dir: "/p/tools/x", packDir: "/p" }, {})).toThrow(/inside its pack/);

@@ -183,7 +183,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
   "brain status": brainVerb, "brain search": brainVerb, "brain page": brainVerb, "brain history": brainVerb, "brain undo": brainVerb, "brain sync": brainVerb, "brain set": brainVerb,
-  "pack list": packVerb, "pack install": packVerb, "pack update": packVerb, "pack answer": packVerb,
+  "pack list": packVerb, "pack install": packVerb, "pack update": packVerb, "pack answer": packVerb, "pack remove": packVerb,
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,

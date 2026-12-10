@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { saveBrainPage, ensureBrain } from "./inhouse-brain.ts";
 import type { BrainConfig } from "./inhouse-brain-config.ts";
@@ -141,6 +141,41 @@ describe("the team brain in the app", () => {
     expect((await brain.syncNow()).state).toBe("up-to-date");
     expect((await call("GET", "/api/brain/search?q=freezers"))!.body.hits[0].path).toBe("Company/about.md");
     brain.stop();
+  });
+
+  it("leaves the block out for bots it is off for, loads the chosen pages, and tells bots when rules are people-only", async () => {
+    const { brain, call } = host({ enabled: true });
+    await call("PUT", "/api/brain/page", { path: "Brands/acme.md", content: "# Acme\n\nAcme ships in white.\n" });
+    expect(brain.promptPart(true, "b1").text).toContain("Hard rules");
+    const set = await call("PUT", "/api/brain/settings", { promptOff: ["b2"], alwaysPages: ["Brands/acme.md"], rulesPeopleOnly: true, syncMinutes: 0 });
+    expect(set!.body).toMatchObject({ promptOff: ["b2"], alwaysPages: ["Brands/acme.md"], rules: ["Brands/acme.md"], rulesPeopleOnly: true, syncMinutes: 0, secretCheck: true, lock: { held: false }, search: { mode: "keyword" }, block: { limit: 12_000, cut: false } });
+    expect(set!.body.block.bytes).toBeGreaterThan(0);
+    expect(brain.promptPart(true, "b2").text).toBe("");
+    expect(brain.promptPart(true, "b1").text).toContain("Acme ships in white.");
+    expect(brain.promptPart(true, "b1").text).not.toContain("# Hard rules");
+    expect(brain.promptPart(true, "b1").text).toContain("pages under Rules/ are changed by people only");
+    expect(brain.mounts({ id: "b1", name: "ALEX" }).brain).toMatchObject({ env: { OMB_BRAIN_RULES_LOCKED: "1" } });
+    const back = await call("PUT", "/api/brain/settings", { promptOff: null, alwaysPages: null, rulesPeopleOnly: false });
+    expect(back!.body).toMatchObject({ promptOff: [], alwaysPages: null, rules: ["Rules/hard-rules.md"], rulesPeopleOnly: false });
+    expect((brain.mounts({ id: "b1", name: "ALEX" }).brain as { env: Record<string, string> }).env.OMB_BRAIN_RULES_LOCKED).toBeUndefined();
+  });
+
+  it("streams a person's change and a bot's reads to whoever watches the map, and stops reading when they leave", async () => {
+    const { brain, call } = host({ enabled: true });
+    const written: string[] = [];
+    let close = () => {};
+    const res = { writeHead: () => {}, flushHeaders: () => {}, write: (line: string) => { written.push(line); return true; }, end: () => {}, on: (event: string, fn: () => void) => { if (event === "close") close = fn; } };
+    const url = new URL("http://host/api/brain/events");
+    await brain.routes({ req: {}, res, url, path: url.pathname, method: "GET", auth: OWNER, json: () => {}, readBody: async () => null } as unknown as RouteContext);
+    await call("PUT", "/api/brain/page", { path: "Brands/acme.md", content: "# Acme\n" });
+    expect(written[0]).toBe(`data: ${JSON.stringify({ kind: "page", by: "Nick", paths: ["Brands/acme.md"] })}\n\n`);
+    const file = (brain.mounts({ id: "b1", name: "ALEX" }).brain as { env: Record<string, string> }).env.OMB_BRAIN_ACTIVITY!;
+    appendFileSync(file, `${JSON.stringify({ kind: "read", by: "ALEX", paths: ["Brands/acme.md"] })}\n`);
+    await vi.waitFor(() => expect(written).toContain(`data: ${JSON.stringify({ kind: "read", by: "ALEX", paths: ["Brands/acme.md"] })}\n\n`), { timeout: 3000 });
+    close();
+    appendFileSync(file, `${JSON.stringify({ kind: "write", by: "ALEX", paths: ["Brands/acme.md"] })}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(written.some((line) => line.includes("\"write\""))).toBe(false);
   });
 
   it("refuses anyone but the owner and a remote carrying its credentials", async () => {

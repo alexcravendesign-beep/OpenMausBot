@@ -100,6 +100,11 @@ export async function packVerb(ctx: VerbContext): Promise<VerbOutcome> {
       const report = await client.json<Rec>(`/api/packs/${encodeURIComponent(positional(ctx, "pack id (pack list shows them)"))}/update`, post(token ? { token } : {}));
       return done(report, reportLines(report));
     }
+    case "pack remove": {
+      const id = positional(ctx, "pack id (pack list shows them)");
+      await client.json<Rec>(`/api/packs/${encodeURIComponent(id)}`, { method: "DELETE" });
+      return done({ removed: id }, [`removed ${id}: its bots, brain pages and skills stay`]);
+    }
     case "pack answer": {
       const pairs = ctx.flags.set;
       const answers = Object.fromEntries((Array.isArray(pairs) ? pairs : typeof pairs === "string" ? [pairs] : []).map((pair) => {

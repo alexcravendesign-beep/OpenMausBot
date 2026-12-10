@@ -1,15 +1,22 @@
 import { Brain, Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { useBrainEvents, type BrainEvent } from "@/lib/brain-events";
 import { boundsOf, groupColor, layoutBrain, linkedTo, pageMatches, withoutFrontmatter, type BrainGraphData, type BrainLayout } from "@/lib/brain-map";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
 import { ELEVATED_FLOAT } from "../elevated";
+import { reducedMotion } from "../MenuMotion";
+import { BrainSettings, type BrainStatus } from "./BrainSettings";
 import { ToolPage, ToolPageHeader, TOOL_PAGE_TITLE } from "../ToolPageShell";
 
 type Load = { kind: "loading" } | { kind: "off" } | { kind: "copying" } | { kind: "failed" } | { kind: "ready"; layout: BrainLayout };
 interface View { x: number; y: number; scale: number }
+/** One beat of the map: across the whole map when it opens or a sync lands, or out from the pages a change or a bot touched. */
+interface Pulse { id: number; paths: readonly string[] | "all" }
+
+const PULSE_MS = 1600;
 
 const MIN_SCALE = 0.2, MAX_SCALE = 6;
 const clampScale = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
@@ -18,19 +25,49 @@ export function BrainMapPage() {
   const dispatch = useStoreDispatch();
   const back = useRef<HTMLButtonElement>(null);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const [status, setStatus] = useState<BrainStatus | null>(null);
+  const [tab, setTab] = useState<"map" | "settings">("map");
+  const [pulses, setPulses] = useState<Pulse[]>([]);
+  const pulseId = useRef(0);
 
-  const fetchGraph = useCallback(async () => {
-    setLoad({ kind: "loading" });
+  const fetchGraph = useCallback(async (quiet = false) => {
+    if (!quiet) setLoad({ kind: "loading" });
     try {
-      const status = await api<{ enabled?: boolean; ready?: boolean; cloning?: boolean }>("/api/brain");
-      if (!status.enabled) return setLoad({ kind: "off" });
-      if (status.cloning) return setLoad({ kind: "copying" });
+      const now = await api<BrainStatus>("/api/brain");
+      setStatus(now);
+      if (!now.enabled) return setLoad({ kind: "off" });
+      if (now.cloning) return setLoad({ kind: "copying" });
       setLoad({ kind: "ready", layout: layoutBrain(await api<BrainGraphData>("/api/brain/graph")) });
     } catch {
-      setLoad({ kind: "failed" });
+      if (!quiet) setLoad({ kind: "failed" });
     }
   }, []);
   useEffect(() => { void fetchGraph(); }, [fetchGraph]);
+
+  const pulse = useCallback((paths: Pulse["paths"]) => {
+    if (reducedMotion() || document.visibilityState !== "visible") return;
+    const id = ++pulseId.current;
+    setPulses((current) => [...current.slice(-7), { id, paths }]);
+    window.setTimeout(() => setPulses((current) => current.filter((item) => item.id !== id)), PULSE_MS);
+  }, []);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (load.kind !== "ready" || opened.current) return;
+    opened.current = true;
+    pulse("all");
+  }, [load.kind, pulse]);
+
+  const known = load.kind === "ready" ? load.layout.nodes : null;
+  useBrainEvents((event: BrainEvent) => {
+    if (event.kind === "sync") {
+      if (event.pulled) void fetchGraph(true);
+      pulse("all");
+      return;
+    }
+    if (event.kind !== "read" && (!known || event.paths.some((path) => !known.some((node) => node.path === path)))) void fetchGraph(true);
+    else if (event.kind !== "read" && tab === "settings") void api<BrainStatus>("/api/brain").then(setStatus, () => {});
+    pulse(event.paths);
+  }, status?.enabled === true);
   useEffect(() => {
     if (load.kind !== "copying") return;
     const timer = window.setTimeout(() => void fetchGraph(), 3000);
@@ -42,10 +79,24 @@ export function BrainMapPage() {
       <ToolPageHeader backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })} backRef={back}>
         <h1 className={TOOL_PAGE_TITLE}>{t("brain.title")}</h1>
         {load.kind === "ready" && <span className="ml-2 text-[13px] text-ink-secondary">{load.layout.nodes.length === 1 ? t("brain.pageCountOne") : t("brain.pageCount", { count: load.layout.nodes.length })}</span>}
+        {status?.enabled && (
+          <div role="tablist" aria-label={t("brain.tabs")} className="ml-auto flex rounded-lg border border-hairline/40 bg-inset/60 p-0.5"
+            onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setTab((current) => (current === "map" ? "settings" : "map")); } }}>
+            {(["map", "settings"] as const).map((name) => (
+              <button key={name} type="button" role="tab" id={`brain-tab-${name}`} aria-selected={tab === name} aria-controls="brain-tab-panel" tabIndex={tab === name ? 0 : -1} data-brain-tab={name}
+                onClick={() => setTab(name)}
+                className={`rounded-md px-3 py-1 text-[12px] font-medium transition-colors duration-120 motion-reduce:transition-none ${tab === name ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink"}`}>
+                {t(`brain.tab.${name}`)}
+              </button>
+            ))}
+          </div>
+        )}
       </ToolPageHeader>
-      <div className="flex min-h-0 flex-1" data-brain-map={load.kind}>
-        {load.kind === "ready" ? (
-          load.layout.nodes.length ? <BrainMap layout={load.layout} /> : <Notice title={t("brain.empty.title")} body={t("brain.empty.body")} />
+      <div id="brain-tab-panel" role={status?.enabled ? "tabpanel" : undefined} aria-labelledby={status?.enabled ? `brain-tab-${tab}` : undefined} className="flex min-h-0 flex-1" data-brain-map={tab === "settings" && status?.enabled ? "settings" : load.kind}>
+        {tab === "settings" && status?.enabled ? (
+          <BrainSettings status={status} onStatus={setStatus} />
+        ) : load.kind === "ready" ? (
+          load.layout.nodes.length ? <BrainMap layout={load.layout} pulses={pulses} /> : <Notice title={t("brain.empty.title")} body={t("brain.empty.body")} />
         ) : load.kind === "off" ? (
           <Notice title={t("brain.off.title")} body={t("brain.off.body")} />
         ) : load.kind === "copying" ? (
@@ -72,24 +123,28 @@ function Notice({ title, body, action, busy = false, alert = false }: { title: s
 }
 
 const MAP_MOTION = `
-@keyframes brain-flow { to { stroke-dashoffset: -18; } }
+@keyframes brain-flow { from { stroke-dashoffset: 0.16; opacity: 1; } 85% { opacity: 1; } to { stroke-dashoffset: -1; opacity: 0; } }
+@keyframes brain-wave { from { opacity: 0.5; transform: scale(0.04); } to { opacity: 0; transform: scale(1); } }
 @keyframes brain-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes brain-ripple { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(2.4); } }
-[data-brain-flow] { animation: brain-flow 0.9s linear infinite; }
+[data-brain-flow] { animation: brain-flow 1.1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+[data-brain-wave] { transform-box: fill-box; transform-origin: center; animation: brain-wave 1.4s ease-out both; }
 [data-brain-node] { transform-box: fill-box; transform-origin: center; animation: brain-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 [data-brain-ripple] { transform-box: fill-box; transform-origin: center; animation: brain-ripple 600ms ease-out both; }
-@media (prefers-reduced-motion: reduce) { [data-brain-flow], [data-brain-node], [data-brain-ripple] { animation: none; } }
-:root[data-reduced-motion="true"] :is([data-brain-flow], [data-brain-node], [data-brain-ripple]) { animation: none; }
+@media (prefers-reduced-motion: reduce) { [data-brain-node] { animation: none; } [data-brain-flow], [data-brain-wave], [data-brain-ripple] { animation: none; opacity: 0; } }
+:root[data-reduced-motion="true"] [data-brain-node] { animation: none; }
+:root[data-reduced-motion="true"] :is([data-brain-flow], [data-brain-wave], [data-brain-ripple]) { animation: none; opacity: 0; }
 `;
 
 const gradientId = (prefix: string, groups: readonly string[], group: string) => `${prefix}-${Math.max(0, groups.indexOf(group))}`;
 
-function curve(from: { x: number; y: number }, to: { x: number; y: number }): string {
+function curve(from: { x: number; y: number }, to: { x: number; y: number }, backwards = false): string {
   const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2, bend = 0.12;
-  return `M${from.x} ${from.y}Q${mx - (to.y - from.y) * bend} ${my + (to.x - from.x) * bend} ${to.x} ${to.y}`;
+  const control = `${mx - (to.y - from.y) * bend} ${my + (to.x - from.x) * bend}`;
+  return backwards ? `M${to.x} ${to.y}Q${control} ${from.x} ${from.y}` : `M${from.x} ${from.y}Q${control} ${to.x} ${to.y}`;
 }
 
-function BrainMap({ layout }: { layout: BrainLayout }) {
+function BrainMap({ layout, pulses }: { layout: BrainLayout; pulses: readonly Pulse[] }) {
   const frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
@@ -176,6 +231,13 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
     if (start && !start.moved && event.target === event.currentTarget) setSelected(null);
   };
 
+  const touched = useMemo(() => {
+    const beats = new Map<string, number>();
+    for (const beat of pulses) if (beat.paths !== "all") for (const path of beat.paths) beats.set(path, beat.id);
+    return beats;
+  }, [pulses]);
+  const waves = pulses.filter((beat) => beat.paths === "all");
+
   const showLabel = (path: string) => path === focus || near?.has(path) || (query.trim() !== "" && found?.has(path)) || view.scale >= 1.4 || (!near && !found && busiest.has(path));
   const dimmed = (path: string) => path !== focus && (Boolean(near && !near.has(path)) || Boolean(found && !found.has(path)));
   const line = 1 / view.scale;
@@ -218,9 +280,15 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
             {[0.35, 0.7, 1.05].map((ring) => (
               <circle key={ring} cx={centre.x} cy={centre.y} r={centre.reach * ring} fill="none" className="stroke-accent" strokeOpacity={0.12} strokeWidth={line} strokeDasharray={`${2 * line} ${6 * line}`} />
             ))}
+            {waves.map((beat) => (
+              <circle key={`wave-${beat.id}`} data-brain-wave cx={centre.x} cy={centre.y} r={centre.reach * 1.1} fill="none" className="stroke-accent" strokeWidth={2 * line} filter="url(#brain-glow)" pointerEvents="none" />
+            ))}
             {layout.links.map((link) => {
               const from = byPath.get(link.from)!, to = byPath.get(link.to)!;
               const lit = focus !== null && (link.from === focus || link.to === focus);
+              const beat = touched.get(link.from) ?? touched.get(link.to);
+              const flowKey = beat !== undefined ? `beat-${beat}` : selected !== null && (link.from === selected || link.to === selected) ? `pick-${selected}` : null;
+              const outward = beat !== undefined ? touched.has(link.from) : link.from === selected;
               const faded = dimmed(link.from) && dimmed(link.to);
               const id = `brain-edge-${from.path}-${to.path}`.replace(/[^\w-]/g, "_");
               const path = curve(from, to);
@@ -232,7 +300,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
                   </linearGradient>
                   <path d={path} fill="none" stroke={`url(#${id})`} strokeWidth={(lit ? 1.8 : 0.9) * line} strokeOpacity={lit ? 0.95 : faded ? 0.06 : 0.38}
                     filter={lit ? "url(#brain-glow)" : undefined} />
-                  {lit && <path data-brain-flow d={path} fill="none" className="stroke-ink" strokeOpacity={0.85} strokeWidth={1.4 * line} strokeLinecap="round" strokeDasharray={`${1.5 * line} ${7.5 * line}`} />}
+                  {flowKey && <path key={flowKey} data-brain-flow d={outward ? path : curve(from, to, true)} pathLength={1} fill="none" className="stroke-ink" strokeOpacity={0.9} strokeWidth={2 * line} strokeLinecap="round" strokeDasharray="0.16 2" filter="url(#brain-glow)" />}
                 </g>
               );
             })}
@@ -246,6 +314,9 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
                   <g data-brain-node style={{ animationDelay: `${delay}ms` }}>
                     <circle cx={node.x} cy={node.y} r={node.r * (lit ? 3.4 : 2.6)} fill={`url(#${gradientId("brain-halo", layout.groups, node.group)})`} pointerEvents="none" />
                     {node.always && <circle cx={node.x} cy={node.y} r={node.r + 5 * line} fill="none" stroke={groupColor(layout.groups, node.group)} strokeOpacity={0.7} strokeWidth={line} strokeDasharray={`${3 * line} ${3 * line}`} />}
+                    {touched.has(node.path) && (
+                      <circle key={`beat-${touched.get(node.path)}`} data-brain-ripple cx={node.x} cy={node.y} r={node.r + 2 * line} fill="none" className="stroke-accent" strokeWidth={2 * line} pointerEvents="none" />
+                    )}
                     {node.path === selected && (
                       <>
                         <circle key={`ripple-${node.path}`} data-brain-ripple cx={node.x} cy={node.y} r={node.r + 2 * line} fill="none" className="stroke-accent" strokeWidth={1.5 * line} pointerEvents="none" />

@@ -63,7 +63,7 @@ function setup() {
       calls.teams += 1;
       if (folder.kind !== "package") throw new Error("not a package");
       calls.imported.push(`${folder.scope}:${folder.document.package.agents.map((agent) => agent.name).join(",")}`);
-      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length };
+      return { section: folder.document.package.team?.name ?? "", bots: folder.document.package.agents.length, botIds: folder.document.package.agents.map((agent) => ({ id: `id-${agent.key}`, name: agent.name })) };
     },
     botMemory: (folder) => (["video-bot", "office-bot"].includes(folder)
       ? { dir: (mkdirSync(join(dataDir, "memory", folder), { recursive: true }), join(dataDir, "memory", folder)), written: () => { calls.written.push(folder); } }
@@ -145,6 +145,17 @@ describe("packs", () => {
     expect(calls.teams).toBe(1);
     expect(readFileSync(join(brainDir(), "Brands/acme.md"), "utf8")).toContain("grey");
     expect(readFileSync(join(dataDir, "skills-library", "skills", "quote-writer", "SKILL.md"), "utf8")).toContain("current price list");
+  });
+
+  it("lists the bots a pack created by id, and removes the pack but keeps its bots and pages", async () => {
+    const { call, brainDir, dataDir } = setup();
+    await call("POST", "/api/packs/install", { source: pack() });
+    expect((await call("GET", "/api/packs"))!.body.packs[0].teams[0].botIds).toEqual([{ id: "id-video", name: "Video Bot" }, { id: "id-office", name: "Office Bot" }]);
+    expect(await call("DELETE", "/api/packs/cooling")).toEqual({ status: 200, body: { removed: "cooling" } });
+    expect((await call("GET", "/api/packs"))!.body.packs).toEqual([]);
+    expect(existsSync(join(dataDir, "packs", "cooling"))).toBe(false);
+    expect(existsSync(join(brainDir(), "Brands/acme.md"))).toBe(true);
+    expect(await call("DELETE", "/api/packs/cooling")).toMatchObject({ status: 404 });
   });
 
   it("writes the setup answers to a brain page in the person's name", async () => {

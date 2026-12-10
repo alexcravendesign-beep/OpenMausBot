@@ -257,12 +257,28 @@ export function brainMap(root: string, maxBytes = 16_000): string {
   return `# Brain map\n\n${lines.join("\n")}`.slice(0, maxBytes);
 }
 
-/** The pages loaded into every bot's prompt: Rules/hard-rules.md and every page marked `always: true`. */
-export function brainRules(root: string, maxBytes = 12_000): { paths: string[]; text: string } {
+export const BRAIN_RULES_MAX_BYTES = 12_000;
+
+/** The pages loaded into every bot's prompt: `only` when given, else Rules/hard-rules.md and every page marked `always: true`. */
+export function brainRules(root: string, options: { only?: readonly string[]; maxBytes?: number } = {}): { paths: string[]; text: string; bytes: number; cut: boolean } {
+  const maxBytes = options.maxBytes ?? BRAIN_RULES_MAX_BYTES;
   const pages = brainPages(root);
-  const chosen = pages.filter((page) => page.always || page.path === "Rules/hard-rules.md");
-  const text = chosen.map((page) => `## ${page.title} (${page.path})\n${page.text.trim()}`).join("\n\n");
-  return { paths: chosen.map((page) => page.path), text: Buffer.byteLength(text) > maxBytes ? `${Buffer.from(text).subarray(0, maxBytes).toString("utf8")}\n…(cut: read the full page with brain_get)` : text };
+  const chosen = options.only ? pages.filter((page) => options.only!.includes(page.path)) : pages.filter((page) => page.always || page.path === "Rules/hard-rules.md");
+  const full = chosen.map((page) => `## ${page.title} (${page.path})\n${page.text.trim()}`).join("\n\n");
+  const bytes = Buffer.byteLength(full), cut = bytes > maxBytes;
+  return { paths: chosen.map((page) => page.path), bytes, cut, text: cut ? `${Buffer.from(full).subarray(0, maxBytes).toString("utf8")}\n…(cut: read the full page with brain_get)` : full };
+}
+
+export const isRulePage = (path: string): boolean => /^rules\//i.test(path);
+
+/** Whether someone else's save holds the brain's write lock, and since when. */
+export function brainLock(root: string): { held: boolean; since: string | null } {
+  try { return { held: true, since: statSync(join(root, ".git", "omb-brain.lock")).mtime.toISOString() }; } catch { return { held: false, since: null }; }
+}
+
+export function changedPaths(root: string, sha: string): string[] {
+  const result = git(root, ["show", "--name-only", "--format=", sha]);
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
 }
 
 export function lessonAreas(root: string): Array<{ area: string; summary: string }> {

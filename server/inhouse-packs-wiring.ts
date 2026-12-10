@@ -26,7 +26,7 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "bo
       if (imported.alreadyAdded) return { section: "", bots: 0 };
       for (const bot of imported.bots) app.announceBot(bot);
       for (const group of imported.groups) app.announceGroup(group);
-      return { section: imported.section, bots: imported.bots.length };
+      return { section: imported.section, bots: imported.bots.length, botIds: imported.bots.map((bot) => ({ id: bot.id, name: bot.name })) };
     },
     botMemory: (folder) => {
       const bot = app.bots().find((candidate) => !candidate.hidden && botFolderName(candidate.name) === folder);
