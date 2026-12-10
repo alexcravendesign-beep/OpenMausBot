@@ -57,6 +57,21 @@ describe("one bot's browser between its conversations", () => {
     end(B);
   });
 
+  it("hands a bot's own browser on with the shared Chrome, so another conversation of that bot can drive it", async () => {
+    const { seat, resources, state, end } = seats({ idleHandoverMs: 60_000 });
+    expect(await seat.take(A, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
+    expect(await seat.take(C, "video-bot", undefined, "127.0.0.1:9333")).toBe(browserBusyText(20));
+    state.clock += 60_000;
+    await until(() => resources.owns(browserResource("video-bot"), C));
+    state.clock += SHARED_CHROME_IDLE_HANDOVER_MS;
+    await seat.take(C, "video-bot", undefined, "127.0.0.1:9333");
+    await until(() => resources.owns("chrome:127.0.0.1:9333", C));
+    expect(await seat.take(C, "video-bot", undefined, "127.0.0.1:9333")).toBeNull();
+    expect(resources.owns(browserResource("video-bot"), C)).toBe(true);
+    end(A);
+    end(C);
+  });
+
   it("serves waiters in the order they came", async () => {
     const { seat, resources, end } = seats();
     await seat.take(A, SESSION);

@@ -15,7 +15,6 @@ export const browserResource = (session: string) => `browser:${session}`;
 /** A Chrome already running on the server (a profile's cdpUrl) has one set of tabs every bot attached to it shares, so
  * one bot drives it at a time. A quiet holder keeps it longer than a bot's own browser: a Flow render runs for minutes. */
 export const SHARED_CHROME_IDLE_HANDOVER_MS = 10 * 60_000;
-const seatResource = (session: string, sharedChrome?: string) => (sharedChrome ? `chrome:${sharedChrome}` : browserResource(session));
 
 export const browserBusyText = (waitMs: number) =>
   "Another conversation of this bot is using this browser. This call was NOT performed. This turn gets the browser as soon as it is free: "
@@ -67,7 +66,7 @@ export function createBrowserSeats(deps: BrowserSeatDeps) {
   };
 
   const wait = (owner: TurnOwner, resource: string, session: string, quietMs: number): Promise<void> => {
-    const running = waits.get(owner.generation);
+    const key = `${owner.generation}\n${resource}`, running = waits.get(key);
     if (running) return running;
     const work = (async () => {
       const position = deps.resources.startWaiting(resource, owner);
@@ -88,31 +87,39 @@ export function createBrowserSeats(deps: BrowserSeatDeps) {
         }
       } finally {
         deps.resources.stopWaiting(resource, owner);
-        waits.delete(owner.generation);
+        waits.delete(key);
         deps.row(owner.threadId, serverLine(language, acquired ? "server.browser.free" : "server.browser.stoppedWaiting"));
         deps.waitEnded(owner.threadId, resource, acquired ? "acquired" : "stopped", now() - since, holder);
       }
     })();
-    waits.set(owner.generation, work);
+    waits.set(key, work);
     return work;
   };
+
+  /** The bot's own browser first, then the server Chrome it attaches to: whoever drives that Chrome holds the bot's browser too. */
+  const seatsFor = (session: string, sharedChrome?: string) => [
+    { resource: browserResource(session), quietMs: idleMs, busy: browserBusyText },
+    ...(sharedChrome ? [{ resource: `chrome:${sharedChrome}`, quietMs: Math.max(idleMs, SHARED_CHROME_IDLE_HANDOVER_MS), busy: sharedChromeBusyText }] : []),
+  ];
 
   return {
     /** Null when this call may go ahead; otherwise what the engine reads instead of the call's result.
      * `sharedChrome`: the server Chrome the session attaches to, which every bot attached to it waits for in turn. */
     async take(owner: TurnOwner, session: string, signal?: AbortSignal, sharedChrome?: string): Promise<string | null> {
-      const resource = seatResource(session, sharedChrome), askedAt = now();
-      if (!deps.claim(owner, resource)) {
-        await settledWithin(wait(owner, resource, session, sharedChrome ? Math.max(idleMs, SHARED_CHROME_IDLE_HANDOVER_MS) : idleMs), deps.callWaitMs, signal);
-        if (!deps.resources.owns(resource, owner)) return (sharedChrome ? sharedChromeBusyText : browserBusyText)(deps.callWaitMs);
+      const askedAt = now();
+      for (const { resource, quietMs, busy } of seatsFor(session, sharedChrome)) {
+        if (!deps.claim(owner, resource)) {
+          await settledWithin(wait(owner, resource, session, quietMs), deps.callWaitMs, signal);
+          if (!deps.resources.owns(resource, owner)) return busy(deps.callWaitMs);
+        }
+        lastUse.set(resource, { generation: owner.generation, at: now() });
       }
-      lastUse.set(resource, { generation: owner.generation, at: now() });
       if (handedOver.delete(owner.generation)) return BROWSER_HANDED_OVER;
       return now() - askedAt > deps.actWithinMs ? BROWSER_WAITED : null;
     },
     /** The call just answered: the quiet time a holder is allowed starts now. */
     used(owner: TurnOwner, session: string, sharedChrome?: string): void {
-      lastUse.set(seatResource(session, sharedChrome), { generation: owner.generation, at: now() });
+      for (const { resource } of seatsFor(session, sharedChrome)) lastUse.set(resource, { generation: owner.generation, at: now() });
     },
   };
 }
