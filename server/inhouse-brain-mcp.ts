@@ -2,7 +2,7 @@
 // the calling bot's name; a pack tool runs its declared command without a shell, each input a separate argument.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import {
   BrainRefusal, brainHistory, brainMap, brainPagePath, changedPaths, isRulePage, lessonAreas, learnLesson, readBrainPage, readLessons, revertBrainCommit, saveBrainPage,
@@ -33,12 +33,22 @@ export interface PackTool extends ToolDef {
   dir: string;
   command: string[];
   timeoutSeconds: number;
+  /** A command the app wrote for the pack: its argv is the app's runner, and the bot's `args` follow it. */
+  runner?: true;
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Every installed pack's `tools/<tool>/tool.json`; a malformed one, or one whose name is taken, is left out. */
-function packToolsFolder(packDir: string): string {
+interface RunFileTools { toolsFolder?: string; tools?: Array<{ name: string; description: string; argv: string[]; timeoutSeconds?: number }> }
+function runFileTools(packsDir: string, pack: string): RunFileTools | null {
+  try { return JSON.parse(readFileSync(join(dirname(packsDir), "pack-state", `${pack}.run.json`), "utf8")) as RunFileTools; } catch { return null; }
+}
+
+const ARGS_INPUT = obj({ args: { type: "array", items: { type: "string" }, description: "The command's arguments, as on its command line; run it with --help to see them." } });
+
+function packToolsFolder(packDir: string, run: RunFileTools | null): string {
+  if (run?.toolsFolder && !isAbsolute(run.toolsFolder) && !run.toolsFolder.split(/[\\/]/).includes("..")) return run.toolsFolder;
   try {
     const { tools } = JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8")) as { tools?: unknown };
     if (typeof tools === "string" && tools.trim() && !isAbsolute(tools) && !tools.split(/[\\/]/).includes("..")) return tools.trim();
@@ -53,7 +63,17 @@ export function loadPackTools(packsDir: string | undefined): PackTool[] {
   const taken = new Set(BRAIN_TOOLS.map((tool) => tool.name));
   const tools: PackTool[] = [];
   for (const pack of readdirSync(packsDir).sort()) {
-    const root = join(packsDir, pack, packToolsFolder(join(packsDir, pack)));
+    if (pack.startsWith(".")) continue;
+    const run = runFileTools(packsDir, pack);
+    for (const tool of run?.tools ?? []) {
+      if (typeof tool?.name !== "string" || !TOOL_NAME.test(tool.name) || taken.has(tool.name) || !Array.isArray(tool.argv) || !tool.argv.length) continue;
+      taken.add(tool.name);
+      tools.push({
+        name: tool.name, description: String(tool.description).slice(0, 1000), pack, packDir: join(packsDir, pack), dir: join(packsDir, pack), command: tool.argv, runner: true,
+        inputSchema: ARGS_INPUT, timeoutSeconds: typeof tool.timeoutSeconds === "number" && tool.timeoutSeconds > 0 ? Math.min(tool.timeoutSeconds, 3600) : 600,
+      });
+    }
+    const root = join(packsDir, pack, packToolsFolder(join(packsDir, pack), run));
     if (!existsSync(root) || !statSync(root).isDirectory()) continue;
     for (const entry of readdirSync(root).sort()) {
       const dir = join(root, entry);
@@ -77,7 +97,8 @@ export function loadPackTools(packsDir: string | undefined): PackTool[] {
 }
 
 /** The command with each `{name}` replaced by that input; an argument that is only a `{name}` with no value is dropped. */
-export function packToolArgv(tool: Pick<PackTool, "command" | "dir" | "packDir">, input: Record<string, unknown>): string[] {
+export function packToolArgv(tool: Pick<PackTool, "command" | "dir" | "packDir" | "runner">, input: Record<string, unknown>): string[] {
+  if (tool.runner) return [...tool.command, ...(Array.isArray(input.args) ? input.args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))) : [])];
   const value = (key: string): string | undefined => {
     const raw = input[key];
     if (raw === undefined || raw === null || raw === "") return undefined;
@@ -107,7 +128,7 @@ function runPackTool(tool: PackTool, input: Record<string, unknown>, env: NodeJS
   return new Promise((done) => {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd: tool.dir, stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...env, OMB_PACK_DIR: tool.packDir, OMB_TOOL_INPUT: JSON.stringify(input) },
+      env: { ...process.env, ...env, ...(tool.runner ? { ELECTRON_RUN_AS_NODE: "1" } : {}), OMB_PACK_DIR: tool.packDir, OMB_TOOL_INPUT: JSON.stringify(input) },
     });
     let out = "", err = "";
     const timer = setTimeout(() => child.kill("SIGTERM"), tool.timeoutSeconds * 1000);

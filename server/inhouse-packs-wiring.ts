@@ -1,9 +1,12 @@
 // In-house: how a pack's team, browser profiles, rules and skills switch reach the running app.
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 
 import { loadConfig, saveConfig, setBrowserProfileCdpUrls, type AppConfig } from "./config.ts";
 import { BrainRefusal } from "./inhouse-brain.ts";
-import { botFolderName, type PackDeps } from "./inhouse-packs.ts";
+import { detectServiceHost, packBinDir } from "./inhouse-pack-runtime.ts";
+import { botFolderName, type PackDeps, type PackRuntimeDeps } from "./inhouse-packs.ts";
+import type { RoutineManager } from "./routines.ts";
 import { importPackageDocument, type PackageImportDeps } from "./package-import.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { ensureWorkspace, syncMemoryIndex } from "./workspace.ts";
@@ -18,7 +21,7 @@ export interface PackAppDeps {
   skillsLibraryEnabled: (cfg: AppConfig) => boolean;
 }
 
-export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "botMemory" | "addBrowserProfiles" | "assignBrowserProfile" | "everyBotRules" | "setEveryBotRules" | "enableSkillsLibrary"> {
+export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "botMemory" | "botId" | "addBrowserProfiles" | "setBrowserCdpUrls" | "assignBrowserProfile" | "everyBotRules" | "setEveryBotRules" | "enableSkillsLibrary"> {
   return {
     importTeam: async (folder) => {
       if (folder.kind !== "package") throw new BrainRefusal("A pack's team is an OpenMaus package or a template folder with a team.md or bot.md.");
@@ -39,6 +42,7 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "bo
       if (!bot) return null;
       return { dir: join(ensureWorkspace(bot.id), "memory"), written: () => syncMemoryIndex(bot.id) };
     },
+    botId: (folder) => app.bots().find((candidate) => !candidate.hidden && botFolderName(candidate.name) === folder)?.id ?? null,
     addBrowserProfiles: (profiles) => {
       const cfg = app.cfg(), existing = cfg.browserProfiles ?? [];
       const added = profiles.filter((profile) => !existing.some((have) => have.id === profile.id));
@@ -48,6 +52,10 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "bo
       if (Object.keys(cdpUrls).length) setBrowserProfileCdpUrls(cdpUrls);
       cfg.browserProfiles = loadConfig().browserProfiles;
       return added.map((profile) => profile.id);
+    },
+    setBrowserCdpUrls: (cdpUrls) => {
+      setBrowserProfileCdpUrls(cdpUrls);
+      app.cfg().browserProfiles = loadConfig().browserProfiles;
     },
     assignBrowserProfile: (botName, profileId) => {
       const bot = app.bots().find((candidate) => !candidate.hidden && candidate.name.toLowerCase() === botName.toLowerCase());
@@ -66,5 +74,32 @@ export function packAppDeps(app: PackAppDeps): Pick<PackDeps, "importTeam" | "bo
       saveConfig({ features: { skillsLibrary: true } });
       cfg.features = { ...cfg.features, skillsLibrary: true };
     },
+  };
+}
+
+/** Puts the packs' commands on the PATH every engine and shell this server starts inherits; on macOS also Homebrew's
+ * folders, which a Finder-launched app's PATH lacks. */
+export function packRuntime(app: { dataDir: string; appUrl: () => string; routines: () => RoutineManager | null; secrets: PackRuntimeDeps["secrets"] }): PackRuntimeDeps {
+  const extra = process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : [];
+  const have = (process.env.PATH ?? "").split(delimiter);
+  process.env.PATH = [packBinDir(app.dataDir), ...have.filter((dir) => dir !== packBinDir(app.dataDir)), ...extra.filter((dir) => !have.includes(dir))].filter(Boolean).join(delimiter);
+  const manager = () => {
+    const routines = app.routines();
+    if (!routines) throw new BrainRefusal("Routines are still starting. Try again in a moment.");
+    return routines;
+  };
+  return {
+    node: process.execPath, appUrl: app.appUrl, services: detectServiceHost({ home: homedir() }), secrets: app.secrets,
+    putRoutine: (id, routine) => {
+      const fields = {
+        name: routine.name, prompt: routine.prompt, botId: routine.botId,
+        schedule: { type: "interval" as const, everyMinutes: routine.everyMinutes, anchorAt: Date.now() },
+        script: { code: routine.code },
+      };
+      const updated = id ? manager().update(id, fields) : null;
+      return (updated ?? manager().create({ ...fields, enabled: !routine.paused })).id;
+    },
+    removeRoutine: (id) => { app.routines()?.remove(id); },
+    routineExists: (id) => Boolean(app.routines()?.routineById(id)),
   };
 }

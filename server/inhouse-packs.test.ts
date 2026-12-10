@@ -9,7 +9,8 @@ import { createInhouseBrain } from "./inhouse-brain-host.ts";
 import { parsePackageDocument } from "../shared/package-format.ts";
 import { writeShareFolder } from "../shared/share-folder.ts";
 import { isAccessRefusal } from "./inhouse-brain-sync.ts";
-import { botFolderName, createPacks, PACK_FORMAT } from "./inhouse-packs.ts";
+import type { ServiceUnit } from "./inhouse-pack-runtime.ts";
+import { botFolderName, createPacks, PACK_FORMAT, type PackRoutine } from "./inhouse-packs.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteContext } from "./routes/pass.ts";
 import { readSkillLibraryIndex } from "./skill-library.ts";
@@ -74,11 +75,12 @@ function filesHolding(dir: string, text: string): string[] {
     .map((entry) => join(entry.parentPath, entry.name)).filter((path) => readFileSync(path, "latin1").includes(text));
 }
 
-function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, botId?: string) => string } = {}) {
+function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, botId?: string) => string; path?: string } = {}) {
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
+  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>() };
+  const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, cdpUrls: {} as Record<string, string>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
     brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains), tokens: brain.packTokens,
@@ -92,16 +94,33 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
       ? { dir: (mkdirSync(join(dataDir, "memory", options.memoryDir?.(folder, botId) ?? folder), { recursive: true }), join(dataDir, "memory", options.memoryDir?.(folder, botId) ?? folder)), written: () => { calls.written.push(folder); } }
       : null),
     addBrowserProfiles: (profiles) => { calls.profiles.push(...profiles); return profiles.map((profile) => profile.id); },
+    setBrowserCdpUrls: (cdpUrls) => { Object.assign(calls.cdpUrls, cdpUrls); },
     assignBrowserProfile: (bot, id) => (bot === "Video" ? (calls.assigned.push(`${bot}:${id}`), null) : "no bot has that name"),
     everyBotRules: () => calls.rules, setEveryBotRules: (text) => { calls.rules = text; },
     enableSkillsLibrary: () => { calls.library = true; },
+    botId: (folder) => (folder === "office-bot" ? "id-customer-office" : null),
+    runtime: {
+      node: process.execPath, appUrl: () => "http://127.0.0.1:9", platform: "linux", path: options.path ?? process.env.PATH ?? "", secrets: brain.packSecrets,
+      services: {
+        kind: "systemd",
+        install: (unit) => (machine.services.set(unit.label, { ...unit, state: "running" }), { state: "running" }),
+        start: (label) => (machine.services.get(label)!.state = "running", { state: "running" }),
+        stop: (label) => (machine.services.get(label)!.state = "stopped", { state: "stopped" }),
+        restart: (label) => ({ state: machine.services.get(label)?.state ?? "missing" }),
+        remove: (label) => { machine.services.delete(label); },
+        status: (label) => ({ state: machine.services.get(label)?.state ?? "missing" }),
+      },
+      putRoutine: (id, routine) => { const key = id ?? `routine-${machine.routines.size + 1}`; machine.routines.set(key, routine); return key; },
+      removeRoutine: (id) => { machine.routines.delete(id); },
+      routineExists: (id) => machine.routines.has(id),
+    },
   });
   const call = async (method: string, path: string, body?: unknown, auth = OWNER) => {
     let answer: { status: number; body: any } | null = null;
     const out = await packs.routes({ req: {}, res: {}, url: new URL(`http://host${path}`), path, method, auth, json: (_r: unknown, status: number, value: unknown) => { answer = { status, body: value }; }, readBody: async () => body } as unknown as RouteContext);
     return out === PASS ? null : answer!;
   };
-  return { dataDir, brain, packs, calls, call, brainDir: () => join(dataDir, "brain"), brainConfig: () => brainConfig, setBrainConfig: (next: BrainConfig) => { brainConfig = next; } };
+  return { dataDir, brain, packs, calls, call, machine, brainDir: () => join(dataDir, "brain"), brainConfig: () => brainConfig, setBrainConfig: (next: BrainConfig) => { brainConfig = next; } };
 }
 
 describe("packs", () => {
@@ -153,6 +172,17 @@ describe("packs", () => {
     expect(existsSync(join(dataDir, "memory/office-bot/secret.md"))).toBe(false);
   });
 
+  it("points a browser profile the pack added at the port its answers give", async () => {
+    const { call, calls } = setup();
+    await call("POST", "/api/packs/install", { source: pack({
+      browserProfiles: [{ id: "flow", name: "Flow Chrome", cdpUrl: "http://127.0.0.1:{CDP_PORT}" }],
+      questions: [{ id: "cdp-port", question: "Which port?", env: "CDP_PORT", default: "9333" }],
+    }) });
+    expect(calls.cdpUrls).toEqual({ flow: "http://127.0.0.1:9333" });
+    await call("POST", "/api/packs/cooling/answers", { answers: { "cdp-port": "9444" } });
+    expect(calls.cdpUrls).toEqual({ flow: "http://127.0.0.1:9444" });
+  });
+
   it("installs the team, brain pages, skills, tools, browser profiles and rules a pack brings", async () => {
     const { call, calls, brain, brainDir, dataDir } = setup();
     const installed = await call("POST", "/api/packs/install", { source: pack() });
@@ -163,7 +193,7 @@ describe("packs", () => {
       browserProfiles: { added: ["flow"], assigned: ["Video → flow"], failed: ["Nobody: no bot has that name"] },
       everyBotRules: "set", tools: ["stock_check"], questions: 1,
     });
-    expect(calls).toMatchObject({ teams: 1, profiles: [{ id: "flow", name: "Flow Chrome", cdpUrl: "http://127.0.0.1:9333" }], rules: "Quote prices from the datasheet only.", library: true });
+    expect(calls).toMatchObject({ teams: 1, profiles: [{ id: "flow", name: "Flow Chrome" }], cdpUrls: { flow: "http://127.0.0.1:9333" }, rules: "Quote prices from the datasheet only.", library: true });
     expect(brain.settings()).toMatchObject({ enabled: true, emailDomains: ["cooling.example"] });
     expect(brain.promptPart(true).text).toContain("Never invent a stock level.");
     expect(gitOut(brainDir(), "log", "-1", "--format=%an|%s")).toBe("Cooling Co pack|pack(cooling): version 1");
@@ -334,4 +364,74 @@ describe("packs", () => {
     for (const line of ["fatal: Authentication failed for 'https://github.com/a/b.git/'", "remote: Repository not found.", "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "The requested URL returned error: 403"]) expect(isAccessRefusal(line)).toBe(true);
     expect(isAccessRefusal("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")).toBe(false);
   });
+
+  it("installs the workstreams chosen from one repo on top of the core pack, and removes one without touching the rest", async () => {
+    const { call, machine, dataDir, brainConfig } = setup();
+    const source = temp();
+    const bin = (path: string, body: string) => { put(source, path, body); spawnSync("chmod", ["+x", join(source, path)]); };
+    put(source, "packs/core/pack.json", JSON.stringify({
+      format: PACK_FORMAT, id: "core", name: "Core", version: "2", team: "Box/team/office.json", topics: "Box/team/topics", topicsOnly: ["office-bot"],
+      questions: [{ id: "preview-url", question: "Preview address?", env: "PREVIEW_URL", default: "http://localhost:2020" }],
+      env: { PREVIEW_ROOT: "{data}/preview" },
+      programs: [{ name: "curl", commands: ["sh"], install: { apt: "curl" } }],
+      routines: [{ id: "jobs-board", name: "Jobs board", run: ["jobs-board"], everyMinutes: 5, bot: "Office Bot" }],
+      commands: [{ name: "jobs-board", path: "packs/core/bin/jobs-board", description: "Rebuild the jobs board", tool: false }],
+      services: [{ id: "preview", name: "Preview site", run: ["node", "{home}/services/preview.mjs"] }],
+    }));
+    bin("packs/core/bin/jobs-board", "#!/bin/sh\necho board\n");
+    put(source, "packs/core/services/preview.mjs", "setInterval(() => {}, 1000);\n");
+    put(source, "Box/team/office.json", JSON.stringify(teamDocument("office", "Office Bot")));
+    put(source, "Box/team/topics/office-bot/inbox.md", "# Inbox\n");
+    put(source, "Box/team/topics/news/write.md", "# Write the news\n");
+    put(source, "packs/news/pack.json", JSON.stringify({
+      format: PACK_FORMAT, id: "news", name: "News", version: "1", requires: ["core"], topics: "Box/team/topics", topicsOnly: ["news"],
+      questions: [{ id: "api-key", question: "News API key?", env: "NEWS_KEY", secret: true }],
+      programs: [{ name: "Nonesuch", commands: ["nonesuch-xyz"], install: { apt: "nonesuch", brew: "nonesuch" } }],
+      commands: [{ name: "news", path: "packs/news/bin/news", description: "Build a news story" }],
+      routines: [{ id: "digest", name: "News digest", run: ["news", "digest"], everyMinutes: 60, bot: "Office Bot" }],
+      services: [{ id: "relay", name: "Feedback relay", run: ["news", "relay"], repeatSeconds: 30 }],
+    }));
+    bin("packs/news/bin/news", "#!/bin/sh\necho \"news $1 $PREVIEW_URL $PREVIEW_ROOT $NEWS_KEY\"\n");
+    put(source, "packs/fsblog/pack.json", JSON.stringify({ format: PACK_FORMAT, id: "fsblog", name: "FridgeSmart Blogs", requires: ["core"], commands: [{ name: "fsblog", path: "packs/fsblog/bin/fsblog", description: "Write a blog post" }] }));
+    bin("packs/fsblog/bin/fsblog", "#!/bin/sh\necho fsblog\n");
+
+    expect((await call("POST", "/api/packs/browse", { source }))!.body.packs.map((found: { id: string }) => found.id)).toEqual(["core", "fsblog", "news"]);
+    await expect(call("POST", "/api/packs/install", { source, pack: "packs/news" })).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("needs the core pack") } });
+
+    const reports = (await call("POST", "/api/packs/install", { source, packs: ["packs/news", "packs/fsblog", "packs/core"] }))!.body.reports;
+    expect(reports.map((report: { id: string }) => report.id), "core goes first").toEqual(["core", "news", "fsblog"]);
+    const [core, news] = reports;
+    expect(core.programs).toEqual([{ name: "curl", ok: true, found: expect.any(String) }]);
+    expect(news.programs).toEqual([{ name: "Nonesuch", ok: false, install: "sudo apt-get install -y nonesuch" }]);
+    expect(news.needsAnswers).toEqual(["api-key"]);
+    expect(news.tools).toContain("news");
+    expect(core.services).toEqual([{ id: "preview", name: "Preview site", state: "running" }]);
+    expect([...machine.routines.values()].map((routine) => `${routine.key}@${routine.everyMinutes} ${routine.botId}`)).toEqual(["core/jobs-board@5 id-office", "news/digest@60 id-office"]);
+    expect(machine.services.size).toBe(2);
+    expect(existsSync(join(dataDir, "packs/news/Box/team/topics/office-bot")), "a pack keeps only the folders it uses").toBe(false);
+    expect(existsSync(join(dataDir, "memory/office-bot/inbox.md"))).toBe(true);
+
+    await call("POST", "/api/packs/news/answers", { answers: { "api-key": "secret-news-key" } });
+    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ brain: brainConfig() }));
+    const run = spawnSync(join(dataDir, "packs/.bin/news"), ["build"], { encoding: "utf8" });
+    expect(run.stdout.trim()).toBe(`news build http://localhost:2020 ${join(dataDir, "pack-data/core/preview")} secret-news-key`);
+    expect(brainConfig()?.packSecrets).toEqual({ news: { "api-key": "secret-news-key" } });
+    expect(filesHolding(dataDir, "secret-news-key").map((file) => file.slice(dataDir.length))).toEqual(["/config.json"]);
+    expect((await call("GET", "/api/packs"))!.body.packs.find((listed: { id: string }) => listed.id === "news").questions).toEqual([{ id: "api-key", question: "News API key?", secret: true, saved: true, answer: "" }]);
+
+    const label = [...machine.services.keys()].find((key) => key.endsWith("-news-relay"))!;
+    expect((await call("POST", "/api/packs/news/services/relay/stop"))!.body).toEqual({ id: "relay", state: "stopped" });
+    expect(machine.services.get(label)!.state).toBe("stopped");
+
+    await expect(call("DELETE", "/api/packs/core")).resolves.toMatchObject({ status: 400, body: { error: expect.stringContaining("Remove fsblog, news first") } });
+    expect((await call("DELETE", "/api/packs/news"))!.status).toBe(200);
+    expect([...machine.routines.values()].map((routine) => routine.key)).toEqual(["core/jobs-board"]);
+    expect([...machine.services.keys()].some((key) => key.includes("-news-"))).toBe(false);
+    expect(existsSync(join(dataDir, "packs/.bin/news"))).toBe(false);
+    expect(existsSync(join(dataDir, "packs/.bin/fsblog"))).toBe(true);
+    expect(existsSync(join(dataDir, "packs/.bin/jobs-board"))).toBe(true);
+    expect(brainConfig()?.packSecrets).toBeUndefined();
+    expect((await call("GET", "/api/packs"))!.body.packs.map((listed: { id: string }) => listed.id).sort()).toEqual(["core", "fsblog"]);
+  });
 });
+

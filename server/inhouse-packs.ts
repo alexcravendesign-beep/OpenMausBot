@@ -2,9 +2,10 @@
 // pack.json: the team (an OpenMaus package), the brain's starting pages, shared skills, tools, browser profiles, the
 // rules every bot gets, and questions for the person setting it up. Installing again updates it, keeping every page
 // and skill the customer changed since.
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
 import { readShareFolder, type ShareFolder } from "../shared/share-folder.ts";
@@ -13,6 +14,10 @@ import { writeFileAtomic } from "./atomic.ts";
 import { BrainRefusal, brainPagePath, commitPaths, isBrainScaffold, saveBrainPage, withBrainLock, type BrainAuthor } from "./inhouse-brain.ts";
 import { loadPackTools } from "./inhouse-brain-mcp.ts";
 import type { PackToken } from "./inhouse-brain-config.ts";
+import {
+  checkPrograms, currentPlatform, dropRunSpec, RUN_AS_NODE_ENV, packBinDir, packDataDir, packLogDir, programSchema, runnerArgv, serviceLabel, writeRunSpec,
+  type Platform, type ProgramCheck, type RunSpec, type ServiceHost, type ServiceStatus,
+} from "./inhouse-pack-runtime.ts";
 import { checkBranch, cloneBrain, isAccessRefusal, remoteRefusal } from "./inhouse-brain-sync.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
@@ -34,6 +39,11 @@ const holdersSchema = z.record(z.string(), z.array(z.string()));
 export const botFolderName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 const relativePath = z.string().trim().min(1).max(200).refine((value) => !isAbsolute(value) && !value.split(/[\\/]/).includes(".."), "must be a path inside the pack");
+const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const ENTRY_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const COMMAND_NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/;
+const runArgv = z.array(z.string().min(1).max(1000)).min(1).max(40);
+const platforms = z.array(z.enum(["darwin", "linux"])).min(1).max(2).optional();
 
 /** The public contract of pack.json. */
 export const packManifestSchema = z.object({
@@ -55,7 +65,7 @@ export const packManifestSchema = z.object({
   topics: relativePath.optional(),
   /** Folder of skill folders, each with a SKILL.md, shared with every bot. */
   skills: relativePath.optional(),
-  /** My Chrome profiles; `cdpUrl` attaches to a Chrome already running on the server, `bots` names who uses it. */
+  /** My Chrome profiles; `cdpUrl` attaches to a Chrome already running on the server and may use `{NAME}` from the pack's answers and `env`, `bots` names who uses it. */
   browserProfiles: z.array(z.object({
     id: z.string().regex(/^[a-z0-9_-]{1,40}$/),
     name: z.string().trim().min(1).max(40),
@@ -66,7 +76,42 @@ export const packManifestSchema = z.object({
   everyBotRules: z.string().max(8000).optional(),
   /** The company's own email domains, which lessons may name. */
   emailDomains: z.array(z.string().trim().min(1).max(253)).max(20).optional(),
-  questions: z.array(z.object({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), question: z.string().trim().min(1).max(400), hint: z.string().trim().max(400).optional() }).strict()).max(30).optional(),
+  /** `env` names the variable the answer fills for the pack's commands, routines and services; a `secret` answer is kept
+   * in config.json beside the pack tokens, never in the pack's state or the brain. */
+  questions: z.array(z.object({
+    id: z.string().regex(/^[a-z0-9-]{1,40}$/), question: z.string().trim().min(1).max(400), hint: z.string().trim().max(400).optional(),
+    env: z.string().regex(ENV_NAME).optional(), default: z.string().max(1000).optional(), secret: z.boolean().optional(),
+  }).strict()).max(30).optional(),
+  /** Packs that must be installed first; their setup answers and `env` reach this pack's commands too. */
+  requires: z.array(z.string().regex(PACK_ID)).max(10).optional(),
+  /** Skill folders taken from `skills`: only these, or all but these. */
+  skillsOnly: z.array(z.string().min(1).max(100)).max(300).optional(),
+  skillsSkip: z.array(z.string().min(1).max(100)).max(300).optional(),
+  /** Bot folders taken from `topics`; `_shared` topics then go only to these bots. */
+  topicsOnly: z.array(z.string().min(1).max(80)).max(100).optional(),
+  /** Programs the pack needs on the machine, checked at install on macOS and Linux. */
+  programs: z.array(programSchema).max(40).optional(),
+  /** Environment for the pack's commands, routines and services. `{home}` is the folder holding this pack.json, `{root}` the
+   * top of the installed pack, `{data}` the pack's own data folder in the app, `{NAME}` a variable set before it. */
+  env: z.record(z.string().regex(ENV_NAME), z.string().max(2000)).optional(),
+  /** Programs inside the pack that go on the bots' PATH and, unless `tool` is false, become brain tools. */
+  commands: z.array(z.object({
+    name: z.string().regex(COMMAND_NAME), path: relativePath, description: z.string().trim().min(1).max(1000),
+    tool: z.boolean().optional(), timeoutSeconds: z.number().int().min(1).max(3600).optional(),
+  }).strict()).max(100).optional(),
+  /** Steps run after each install or update whose inputs changed, such as `npm ci` in a folder of the pack. */
+  setup: z.array(z.object({ name: z.string().regex(ENTRY_ID), run: runArgv, cwd: relativePath.optional() }).strict()).max(10).optional(),
+  /** Timed jobs: an upstream routine script that starts `run` and returns. */
+  routines: z.array(z.object({
+    id: z.string().regex(ENTRY_ID), name: z.string().trim().min(1).max(80), run: runArgv, everyMinutes: z.number().int().min(5).max(1440),
+    bot: z.string().trim().min(1).max(80).optional(), paused: z.boolean().optional(),
+  }).strict()).max(20).optional(),
+  /** Programs that run all the time: launchd agents on macOS, systemd user units on Linux. `repeatSeconds` runs a job that
+   * exits again that long after each run, instead of restarting it only when it fails. */
+  services: z.array(z.object({
+    id: z.string().regex(ENTRY_ID), name: z.string().trim().min(1).max(80), description: z.string().trim().max(400).optional(),
+    run: runArgv, cwd: relativePath.optional(), platforms, repeatSeconds: z.number().int().min(5).max(86_400).optional(),
+  }).strict()).max(10).optional(),
 }).strict();
 
 export type PackManifest = z.output<typeof packManifestSchema>;
@@ -86,6 +131,13 @@ interface PackState {
   teams?: Record<string, ImportedTeam>;
   topics?: Record<string, string>;
   answers?: Record<string, string>;
+  /** Folder inside the source that holds pack.json, for a repo of several packs. */
+  pack?: string;
+  commands?: string[];
+  routines?: Record<string, string>;
+  services?: Record<string, string>;
+  setup?: Record<string, string>;
+  browserProfiles?: string[];
 }
 
 export interface PackReport {
@@ -100,6 +152,29 @@ export interface PackReport {
   everyBotRules: "set" | "kept" | "none";
   tools: string[];
   questions: number;
+  programs: ProgramCheck[];
+  commands: string[];
+  setup: Array<{ name: string; ok: boolean; skipped?: boolean; detail?: string }>;
+  routines: { added: string[]; updated: string[]; removed: string[]; failed: string[] };
+  services: Array<{ id: string; name: string } & ServiceStatus>;
+  needsAnswers: string[];
+}
+
+/** A routine the pack keeps: `code` is the routine script, `botId` the bot it runs as. */
+export interface PackRoutine { key: string; name: string; prompt: string; botId: string; everyMinutes: number; code: string; paused: boolean }
+
+/** What a pack's commands, routines and services need from the app; packs with none of them install without it. */
+export interface PackRuntimeDeps {
+  node: string;
+  appUrl(): string;
+  services: ServiceHost;
+  /** Creates the routine, or updates `id` when it still exists; returns its id. */
+  putRoutine(id: string | undefined, routine: PackRoutine): string;
+  removeRoutine(id: string): void;
+  routineExists(id: string): boolean;
+  secrets: { get(pack: string): Record<string, string>; set(pack: string, values: Record<string, string | null>): void; drop(pack: string): void };
+  platform?: Platform | null;
+  path?: string;
 }
 
 export interface PackDeps {
@@ -110,7 +185,11 @@ export interface PackDeps {
   importTeam(folder: ShareFolder): Promise<ImportedTeam>;
   /** The memory folder of bot `botId`, or without one of the bot whose `botFolderName` is `folder`, and what to call once its topics are written; null when there is no such bot. */
   botMemory(folder: string, botId?: string): { dir: string; written(): void } | null;
+  /** The id of the customer's bot whose `botFolderName` is `folder`, for a routine that names a bot the pack didn't import. */
+  botId?(folder: string): string | null;
   addBrowserProfiles(profiles: ReadonlyArray<{ id: string; name: string; cdpUrl?: string }>): string[];
+  /** Points profiles the pack added at their Chrome, once the pack's answers fill the address. */
+  setBrowserCdpUrls?(cdpUrls: Readonly<Record<string, string>>): void;
   assignBrowserProfile(botName: string, profileId: string): string | null;
   everyBotRules(): string;
   setEveryBotRules(text: string): void;
@@ -124,6 +203,7 @@ export interface PackDeps {
     set(id: string, entry: PackToken | null): void;
     brain(): { remote: string | null; token: string | null };
   };
+  runtime?: PackRuntimeDeps;
 }
 
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
@@ -158,12 +238,54 @@ function insidePack(packDir: string, path: string): string {
 const packPath = (value: string) => value.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
 const atOrUnder = (path: string, prefix: string) => prefix === "." || prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
 
+/** The pack.json files in a source: the top one and any up to three folders down. */
+function findManifests(root: string): string[] {
+  const found: string[] = [];
+  const walk = (rel: string, depth: number) => {
+    const dir = rel ? join(root, rel) : root;
+    if (existsSync(join(dir, "pack.json"))) found.push(rel);
+    if (depth >= 3) return;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) if (entry.isDirectory() && !SKIPPED_DIRS.has(entry.name) && !entry.name.startsWith(".")) walk(rel ? `${rel}/${entry.name}` : entry.name, depth + 1);
+  };
+  walk("", 0);
+  return found.sort();
+}
+
+/** The paths of the source a pack uses; everything else is dropped from its installed copy. */
+function usedPaths(manifest: PackManifest, folder: string): string[] {
+  const commands = (manifest.commands ?? []).map((command) => command.path);
+  const cwds = [...(manifest.setup ?? []), ...(manifest.services ?? [])].flatMap((entry) => (entry.cwd ? [entry.cwd] : []));
+  const skills = manifest.skills && manifest.skillsOnly ? manifest.skillsOnly.map((name) => `${manifest.skills}/${name}`) : [manifest.skills];
+  const topics = manifest.topics && manifest.topicsOnly ? [...manifest.topicsOnly, SHARED_TOPICS].map((bot) => `${manifest.topics}/${bot}`) : [manifest.topics];
+  return [folder, ...skills, ...topics, manifest.tools, ...teamPaths(manifest), ...commands, ...cwds]
+    .filter((path): path is string => Boolean(path)).map(packPath);
+}
+
+function prunePack(root: string, manifest: PackManifest, folder: string): void {
+  if (!folder) return;
+  const keep = usedPaths(manifest, folder).filter((path) => path && path !== ".");
+  const brain = manifest.brain === undefined ? null : packPath(manifest.brain);
+  const skipped = brainSkipPaths(manifest);
+  const walk = (rel: string) => {
+    for (const entry of readdirSync(rel ? join(root, rel) : root, { withFileTypes: true })) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (keep.some((kept) => atOrUnder(path, kept))) continue;
+      if (brain !== null && atOrUnder(path, brain) && !skipped.some((skip) => atOrUnder(path, skip))) continue;
+      if (entry.isDirectory() && (keep.some((kept) => atOrUnder(kept, path)) || (brain !== null && atOrUnder(brain, path)))) { walk(path); continue; }
+      rmSync(join(root, path), { recursive: true, force: true });
+    }
+  };
+  walk("");
+}
+
 function teamPaths(manifest: PackManifest): string[] {
   return manifest.team === undefined ? [] : typeof manifest.team === "string" ? [manifest.team] : manifest.team;
 }
 
 function brainSkipPaths(manifest: PackManifest): string[] {
-  return [...(manifest.brainSkip ?? []), ...teamPaths(manifest), manifest.skills, manifest.tools ?? "tools", "pack.json"]
+  return [...(manifest.brainSkip ?? []), ...teamPaths(manifest), manifest.skills, manifest.tools ?? "tools", manifest.topics, ...(manifest.commands ?? []).map((command) => command.path), "pack.json"]
     .filter((path): path is string => Boolean(path)).map(packPath);
 }
 
@@ -178,13 +300,13 @@ function readTeam(packDir: string, path: string): ShareFolder {
   return readShareFolder({ [name.endsWith(".json") ? "team.openmaus.json" : name]: readFileSync(full, "utf8") });
 }
 
-export function readPackManifest(dir: string): PackManifest {
-  const file = join(dir, "pack.json");
-  if (!existsSync(file)) throw new BrainRefusal("There is no pack.json at the top of that pack.");
+export function readPackManifest(dir: string, folder?: string): PackManifest {
+  const file = join(folder ? insidePack(dir, folder) : dir, "pack.json");
+  if (!existsSync(file)) throw new BrainRefusal(folder ? `There is no pack.json in ${folder}.` : "There is no pack.json at the top of that pack.");
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { throw new BrainRefusal("pack.json is not valid JSON."); }
   const parsed = packManifestSchema.safeParse(raw);
-  if (!parsed.success) throw new BrainRefusal(`pack.json is not valid: ${parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".") || "pack"}: ${issue.message}`).join("; ")}`);
+  if (!parsed.success) throw new BrainRefusal(`${folder ? `${folder}/` : ""}pack.json is not valid: ${parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".") || "pack"}: ${issue.message}`).join("; ")}`);
   return parsed.data;
 }
 
@@ -259,7 +381,9 @@ export function createPacks(deps: PackDeps) {
     if (!existsSync(topicsDir)) return;
     const byBot = new Map<string, Array<{ name: string; from: string }>>();
     const realPack = realpathSync(packDir);
+    const only = manifest.topicsOnly ? new Set(manifest.topicsOnly) : null;
     const give = (bot: string, name: string, from: string) => {
+      if (only && !only.has(bot)) return;
       if (!BOT_FOLDER.test(bot) || !TOPIC_FILE.test(name) || !isSmallFile(from) || !realpathSync(from).startsWith(realPack + sep)) return;
       byBot.set(bot, [...(byBot.get(bot) ?? []), { name, from }]);
     };
@@ -309,7 +433,9 @@ export function createPacks(deps: PackDeps) {
     if (!manifest.skills) return;
     const skillsDir = insidePack(packDir, manifest.skills);
     if (!existsSync(skillsDir)) return;
-    const folders = readdirSync(skillsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(skillsDir, entry.name, "SKILL.md")));
+    const only = manifest.skillsOnly ? new Set(manifest.skillsOnly) : null, skip = new Set(manifest.skillsSkip ?? []);
+    const folders = readdirSync(skillsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && (!only || only.has(entry.name)) && !skip.has(entry.name) && existsSync(join(skillsDir, entry.name, "SKILL.md")));
     if (!folders.length) return;
     deps.enableSkillsLibrary();
     const index = readSkillLibraryIndex(deps.skillsRoot);
@@ -357,37 +483,234 @@ export function createPacks(deps: PackDeps) {
     return undefined;
   };
 
-  const install = async (input: { source: string; branch?: string; token?: string; id?: string }): Promise<PackReport> => {
-    const source = input.source.trim();
-    const branch = input.branch ? checkBranch(input.branch) : undefined;
-    const given = input.token?.trim() || undefined;
-    const saved = given ? undefined : input.id ? tokenFor(input.id, source) : savedTokenFor(source);
-    const staged = await stage(source, branch, given ?? saved, saved !== undefined);
+  const runtime = (): PackRuntimeDeps => {
+    if (!deps.runtime) throw new BrainRefusal("This app can't run a pack's commands, routines or services.");
+    return deps.runtime;
+  };
+  const usesRuntime = (manifest: PackManifest) => Boolean(manifest.commands?.length || manifest.routines?.length || manifest.services?.length || manifest.setup?.length);
+  const installedManifest = (id: string): PackManifest | null => {
+    const state = readState(id);
+    if (!state) return null;
+    try { return readPackManifest(join(packsDir, id), state.pack); } catch { return null; }
+  };
+  const installedIds = (): string[] => existsSync(stateDir) ? readdirSync(stateDir).filter((file) => file.endsWith(".json") && !file.endsWith(".run.json")).map((file) => file.slice(0, -5)).filter((id) => readState(id)) : [];
+  /** The packs `id` builds on, deepest first, then `id`. */
+  const chainOf = (id: string, manifest: PackManifest): string[] => {
+    const order: string[] = [];
+    const visit = (at: string, own: PackManifest | null, depth: number) => {
+      if (order.includes(at) || depth > 10) return;
+      for (const need of own?.requires ?? []) visit(need, installedManifest(need), depth + 1);
+      order.push(at);
+    };
+    visit(id, manifest, 0);
+    return order;
+  };
+  const dependentsOf = (id: string): string[] => installedIds().filter((other) => other !== id && (installedManifest(other)?.requires ?? []).includes(id));
+
+  const placesOf = (id: string, folder: string | undefined) => {
+    const root = join(packsDir, id);
+    return { root, home: folder ? join(root, folder) : root, data: packDataDir(deps.dataDir, id) };
+  };
+  const expand = (value: string, places: Record<string, string>, env: Record<string, string>) =>
+    value.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, key: string) => places[key] ?? env[key] ?? "");
+
+  const pointBrowserProfiles = async (id: string, manifest: PackManifest, state: PackState) => {
+    const owned = (manifest.browserProfiles ?? []).filter((profile) => profile.cdpUrl && state.browserProfiles?.includes(profile.id));
+    if (!owned.length || !deps.setBrowserCdpUrls) return;
+    const { env } = await runSpecFor(id, manifest, state), places = placesOf(id, state.pack);
+    deps.setBrowserCdpUrls(Object.fromEntries(owned.map((profile) => [profile.id, expand(profile.cdpUrl!, places, env)])));
+  };
+
+  const runSpecFor = async (id: string, manifest: PackManifest, state: PackState): Promise<RunSpec> => {
+    const run = runtime();
+    const env: Record<string, string> = {
+      OMB_APP_URL: run.appUrl(), OMB_DATA_DIR: deps.dataDir, OMB_BRAIN_DIR: await deps.brain(), OMB_SKILLS_DIR: deps.skillsRoot, OMB_PACKS_DIR: packsDir,
+    };
+    const secrets: RunSpec["secrets"] = {};
+    for (const at of chainOf(id, manifest)) {
+      const own = at === id ? manifest : installedManifest(at);
+      const ownState = at === id ? state : readState(at);
+      if (!own || !ownState) continue;
+      const places = placesOf(at, ownState.pack);
+      const answered = new Set<string>();
+      for (const question of own.questions ?? []) {
+        if (!question.env) continue;
+        if (question.secret) { secrets[question.env] = { pack: at, key: question.id }; answered.add(question.env); continue; }
+        const value = ownState.answers?.[question.id] || question.default;
+        if (value) { env[question.env] = expand(value, places, env); answered.add(question.env); }
+      }
+      for (const [name, value] of Object.entries(own.env ?? {})) if (!answered.has(name)) env[name] = expand(value, places, env);
+    }
+    const places = placesOf(id, state.pack);
+    Object.assign(env, { OMB_PACK_ID: id, OMB_PACK_DIR: places.root, OMB_PACK_HOME: places.home, OMB_PACK_DATA: places.data });
+    const commands: Record<string, string> = {};
+    for (const command of manifest.commands ?? []) commands[command.name] = insidePack(places.root, command.path);
+    const argvOf = (argv: readonly string[]): string[] => {
+      const parts = argv.map((part) => expand(part, places, env));
+      const program = parts[0]!;
+      if (commands[program]) parts[0] = commands[program]!;
+      else if (isAbsolute(program)) { if (!resolve(program).startsWith(places.root + sep)) throw new BrainRefusal(`${manifest.name} runs ${program}, which is outside the pack. Name a program on PATH or one inside the pack.`); }
+      else if (program.includes("/")) parts[0] = insidePack(places.root, program);
+      return parts;
+    };
+    const cwdOf = (cwd: string | undefined) => (cwd ? insidePack(places.root, cwd) : places.home);
+    const platform = run.platform === undefined ? currentPlatform() : run.platform;
+    return {
+      pack: id, binDir: packBinDir(deps.dataDir), path: run.path ?? process.env.PATH ?? "", env, secrets, commands,
+      services: Object.fromEntries((manifest.services ?? []).filter((service) => !service.platforms || (platform && service.platforms.includes(platform)))
+        .map((service) => [service.id, { argv: argvOf(service.run), cwd: cwdOf(service.cwd), ...(service.repeatSeconds ? { repeatSeconds: service.repeatSeconds } : {}) }])),
+      routines: Object.fromEntries((manifest.routines ?? []).map((routine) => [routine.id, { argv: argvOf(routine.run), cwd: places.home }])),
+      tools: (manifest.commands ?? []).filter((command) => command.tool !== false).map((command) => ({
+        name: command.name.replace(/[-.]/g, "_"), description: command.description, argv: runnerArgv(deps.dataDir, run.node, "exec", id, command.name),
+        ...(command.timeoutSeconds ? { timeoutSeconds: command.timeoutSeconds } : {}),
+      })),
+      ...(manifest.tools ? { toolsFolder: manifest.tools } : {}),
+    };
+  };
+
+  const fingerprint = (root: string, step: NonNullable<PackManifest["setup"]>[number]) => {
+    const dir = step.cwd ? insidePack(root, step.cwd) : root;
+    const lock = ["package-lock.json", "requirements.txt"].map((name) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "")).join("\0");
+    return sha(`${JSON.stringify(step.run)}\0${lock}`);
+  };
+  /** Moves a setup step's `node_modules` from the old copy into the new one when nothing it was built from changed. */
+  const carrySetup = (manifest: PackManifest, previous: PackState | null, oldRoot: string, newRoot: string): Set<string> => {
+    const carried = new Set<string>();
+    if (!existsSync(oldRoot)) return carried;
+    for (const step of manifest.setup ?? []) {
+      if (!step.cwd || previous?.setup?.[step.name] !== fingerprint(newRoot, step)) continue;
+      const from = join(insidePack(oldRoot, step.cwd), "node_modules"), to = join(insidePack(newRoot, step.cwd), "node_modules");
+      if (!existsSync(from) || existsSync(to) || !existsSync(dirname(to))) continue;
+      renameSync(from, to);
+      carried.add(step.name);
+    }
+    return carried;
+  };
+  const runStep = (argv: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ ok: boolean; detail?: string }> => new Promise((done) => {
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const keep = (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-2000); };
+    child.stdout.on("data", keep); child.stderr.on("data", keep);
+    const timer = setTimeout(() => child.kill("SIGTERM"), 15 * 60_000);
+    child.on("error", (error) => { clearTimeout(timer); done({ ok: false, detail: error.message }); });
+    child.on("close", (code) => { clearTimeout(timer); done(code === 0 ? { ok: true } : { ok: false, detail: out.trim().split("\n").slice(-5).join("\n") || `exited with ${code}` }); });
+  });
+  const shellLine = (argv: readonly string[]) => argv.map((part) => `'${part.replace(/'/g, `'\\''`)}'`).join(" ");
+
+  const routineBot = (manifest: PackManifest, state: PackState, name: string | undefined): string | null => {
+    const imported = [state, ...(manifest.requires ?? []).map((need) => readState(need))].flatMap((own) => Object.values(own?.teams ?? {}).flatMap((team) => team.botIds ?? []));
+    if (name) {
+      const folder = botFolderName(name);
+      const hit = imported.find((bot) => bot.folder === folder) ?? imported.find((bot) => botFolderName(bot.name) === folder);
+      if (hit) return hit.id;
+      return deps.botId?.(folder) ?? null;
+    }
+    return imported[0]?.id ?? null;
+  };
+
+  /** Writes the run file and wrappers, then brings the pack's routines and services level with its manifest. */
+  const applyRuntime = async (id: string, manifest: PackManifest, state: PackState, report: PackReport, carried: Set<string>) => {
+    if (!usesRuntime(manifest) && !state.routines && !state.services && !state.commands) return;
+    const run = runtime();
+    const spec = await runSpecFor(id, manifest, state);
+    writeRunSpec(deps.dataDir, run.node, spec, state.commands ?? []);
+    state.commands = Object.keys(spec.commands);
+    report.commands = state.commands;
+    report.tools = [...new Set([...report.tools, ...spec.tools.map((tool) => tool.name)])];
+    const env: NodeJS.ProcessEnv = { ...process.env, ...spec.env, PATH: [spec.binDir, dirname(run.node), spec.path].join(delimiter) };
+    const secrets = run.secrets.get(id);
+    for (const [variable, from] of Object.entries(spec.secrets)) { const value = from.pack === id ? secrets[from.key] : run.secrets.get(from.pack)[from.key]; if (value) env[variable] = value; }
+    mkdirSync(spec.env.OMB_PACK_DATA!, { recursive: true });
+    const setupDone: Record<string, string> = {};
+    for (const step of manifest.setup ?? []) {
+      const print = fingerprint(spec.env.OMB_PACK_DIR!, step);
+      if (carried.has(step.name)) { setupDone[step.name] = print; report.setup.push({ name: step.name, ok: true, skipped: true }); continue; }
+      const argv = step.run.map((part) => expand(part, placesOf(id, state.pack), spec.env));
+      const result = await runStep(argv, step.cwd ? insidePack(spec.env.OMB_PACK_DIR!, step.cwd) : spec.env.OMB_PACK_HOME!, env);
+      if (result.ok) setupDone[step.name] = print;
+      report.setup.push({ name: step.name, ...result });
+    }
+    state.setup = setupDone;
+    const routines: Record<string, string> = {};
+    for (const routine of manifest.routines ?? []) {
+      const had = state.routines?.[routine.id];
+      const botId = routineBot(manifest, state, routine.bot);
+      if (!botId) { report.routines.failed.push(`${routine.name}: no bot ${routine.bot ?? "from the pack"} to run it`); if (had) routines[routine.id] = had; continue; }
+      const command = "ELECTRON_RUN_AS_NODE=1 " + shellLine(runnerArgv(deps.dataDir, run.node, "routine", id, routine.id));
+      try {
+        const routineId = run.putRoutine(had && run.routineExists(had) ? had : undefined, {
+          key: `${id}/${routine.id}`, name: routine.name, botId, everyMinutes: routine.everyMinutes, paused: routine.paused === true,
+          prompt: `${manifest.name} pack: starts ${routine.id} every ${routine.everyMinutes} minutes without the AI.`,
+          code: `const run = await tools.shell(${JSON.stringify(command)});\nreturn { state: { output: String(run.output).slice(-500) } };`,
+        });
+        routines[routine.id] = routineId;
+        (had === routineId ? report.routines.updated : report.routines.added).push(routine.name);
+      } catch (error) {
+        report.routines.failed.push(`${routine.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    for (const [key, routineId] of Object.entries(state.routines ?? {})) if (!(key in routines) && !(manifest.routines ?? []).some((routine) => routine.id === key)) { run.removeRoutine(routineId); report.routines.removed.push(key); }
+    state.routines = routines;
+    const services: Record<string, string> = {};
+    for (const service of manifest.services ?? []) {
+      if (!(service.id in spec.services)) continue;
+      const label = serviceLabel(run.services.kind, deps.dataDir, id, service.id);
+      const status = run.services.install({
+        label, description: `${manifest.name}: ${service.name}`, argv: runnerArgv(deps.dataDir, run.node, "service", id, service.id),
+        cwd: spec.services[service.id]!.cwd, log: join(packLogDir(deps.dataDir, id), `${service.id}.log`), env: { ...RUN_AS_NODE_ENV },
+      });
+      services[service.id] = label;
+      report.services.push({ id: service.id, name: service.name, ...status });
+    }
+    for (const [key, label] of Object.entries(state.services ?? {})) if (!(key in services)) run.services.remove(label);
+    state.services = services;
+  };
+
+  const restartServices = async (id: string) => {
+    const state = readState(id), manifest = installedManifest(id);
+    if (!state || !manifest || !deps.runtime || !usesRuntime(manifest)) return;
+    writeRunSpec(deps.dataDir, deps.runtime.node, await runSpecFor(id, manifest, state), state.commands ?? []);
+    for (const label of Object.values(state.services ?? {})) deps.runtime.services.restart(label);
+  };
+
+  const emptyReport = (manifest: PackManifest, programs: ProgramCheck[]): PackReport => ({
+    id: manifest.id, name: manifest.name, ...(manifest.version ? { version: manifest.version } : {}),
+    brain: { added: [], updated: [], kept: [] }, skills: { added: [], updated: [], kept: [], failed: [] },
+    teams: [], topics: { added: [], updated: [], kept: [], noBot: [] }, browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
+    tools: [], questions: manifest.questions?.length ?? 0, programs, commands: [], setup: [], routines: { added: [], updated: [], removed: [], failed: [] }, services: [], needsAnswers: [],
+  });
+  const programsOf = (manifest: PackManifest) => checkPrograms(manifest.programs ?? [], deps.runtime ? { ...(deps.runtime.platform !== undefined ? { platform: deps.runtime.platform } : {}), ...(deps.runtime.path !== undefined ? { path: deps.runtime.path } : {}) } : {});
+
+  const installStaged = async (staged: string, input: { source: string; branch?: string; given?: string; saved?: string; id?: string; pack?: string }): Promise<PackReport> => {
+    const { source, branch } = input;
+    const folder = input.pack ? packPath(input.pack) : undefined;
     let manifest: PackManifest;
     try {
-      manifest = readPackManifest(staged);
+      manifest = readPackManifest(staged, folder || undefined);
+      const missing = (manifest.requires ?? []).filter((need) => !readState(need));
+      if (missing.length) throw new BrainRefusal(`${manifest.name} needs the ${missing.join(", ")} pack${missing.length > 1 ? "s" : ""}. Install ${missing.length > 1 ? "them" : "it"} first.`);
+      if (usesRuntime(manifest)) runtime();
+      prunePack(staged, manifest, folder ?? "");
     } catch (error) {
       rmSync(staged, { recursive: true, force: true });
       throw error;
     }
     const packDir = join(packsDir, manifest.id);
+    const previous = readState(manifest.id);
+    const carried = carrySetup(manifest, previous, packDir, staged);
     rmSync(packDir, { recursive: true, force: true });
     renameSync(staged, packDir);
-    const previous = readState(manifest.id);
-    const borrowed = !input.id && saved !== undefined && tokenFor(manifest.id, source) === undefined;
-    const keep = given ?? (borrowed ? saved : undefined);
+    const borrowed = !input.id && input.saved !== undefined && tokenFor(manifest.id, source) === undefined;
+    const keep = input.given ?? (borrowed ? input.saved : undefined);
     if (keep && takesToken(source)) deps.tokens.set(manifest.id, { repo: source, token: keep });
     else if (deps.tokens.get(manifest.id) && deps.tokens.get(manifest.id)!.repo !== source) deps.tokens.set(manifest.id, null);
+    const { pack: _oldFolder, ...kept } = previous ?? { brainFiles: {}, skills: {} };
     const state: PackState = {
-      brainFiles: {}, skills: {}, ...previous,
-      id: manifest.id, source, ...(branch ? { branch } : {}), ...(manifest.version ? { version: manifest.version } : {}), installedAt: new Date().toISOString(),
+      ...kept,
+      id: manifest.id, source, ...(branch ? { branch } : {}), ...(folder ? { pack: folder } : {}), ...(manifest.version ? { version: manifest.version } : {}), installedAt: new Date().toISOString(),
     };
-    const report: PackReport = {
-      id: manifest.id, name: manifest.name, ...(manifest.version ? { version: manifest.version } : {}),
-      brain: { added: [], updated: [], kept: [] }, skills: { added: [], updated: [], kept: [], failed: [] },
-      teams: [], topics: { added: [], updated: [], kept: [], noBot: [] }, browserProfiles: { added: [], assigned: [], failed: [] }, everyBotRules: "none",
-      tools: loadPackTools(packsDir).filter((tool) => tool.pack === manifest.id).map((tool) => tool.name), questions: manifest.questions?.length ?? 0,
-    };
+    const report = emptyReport(manifest, programsOf(manifest));
+    report.tools = loadPackTools(packsDir).filter((tool) => tool.pack === manifest.id).map((tool) => tool.name);
     try {
       if (manifest.emailDomains?.length) deps.addBrainEmailDomains(manifest.emailDomains);
       await seedBrain(manifest, packDir, state, report);
@@ -402,7 +725,9 @@ export function createPacks(deps: PackDeps) {
       }
       installTopics(manifest, packDir, state, report);
       if (manifest.browserProfiles?.length) {
-        report.browserProfiles.added = deps.addBrowserProfiles(manifest.browserProfiles.map(({ id, name, cdpUrl }) => ({ id, name, ...(cdpUrl ? { cdpUrl } : {}) })));
+        report.browserProfiles.added = deps.addBrowserProfiles(manifest.browserProfiles.map(({ id, name }) => ({ id, name })));
+        state.browserProfiles = [...new Set([...(state.browserProfiles ?? []), ...report.browserProfiles.added])];
+        await pointBrowserProfiles(manifest.id, manifest, state);
         for (const profile of manifest.browserProfiles) {
           for (const bot of profile.bots ?? []) {
             const problem = deps.assignBrowserProfile(bot, profile.id);
@@ -414,10 +739,72 @@ export function createPacks(deps: PackDeps) {
         if (deps.everyBotRules().trim()) report.everyBotRules = "kept";
         else { deps.setEveryBotRules(manifest.everyBotRules.trim()); report.everyBotRules = "set"; }
       }
+      const secrets = deps.runtime?.secrets.get(manifest.id) ?? {};
+      report.needsAnswers = (manifest.questions ?? []).filter((question) => !question.default && !(question.secret ? secrets[question.id] : state.answers?.[question.id])).map((question) => question.id);
+      await applyRuntime(manifest.id, manifest, state, report, carried);
     } finally {
       writeState(state);
     }
+    for (const dependent of dependentsOf(manifest.id)) await restartServices(dependent);
     return report;
+  };
+
+  const install = async (input: { source: string; branch?: string; token?: string; id?: string; pack?: string }): Promise<PackReport> => {
+    const source = input.source.trim();
+    const branch = input.branch ? checkBranch(input.branch) : undefined;
+    const given = input.token?.trim() || undefined;
+    const saved = given ? undefined : input.id ? tokenFor(input.id, source) : savedTokenFor(source);
+    const staged = await stage(source, branch, given ?? saved, saved !== undefined);
+    return installStaged(staged, { source, ...(branch ? { branch } : {}), ...(given ? { given } : {}), ...(saved ? { saved } : {}), ...(input.id ? { id: input.id } : {}), ...(input.pack ? { pack: input.pack } : {}) });
+  };
+
+  /** The packs a source holds, read from one copy of it, with what each needs. */
+  const browse = async (input: { source: string; branch?: string; token?: string }) => {
+    const source = input.source.trim();
+    const branch = input.branch ? checkBranch(input.branch) : undefined;
+    const given = input.token?.trim() || undefined;
+    const saved = given ? undefined : savedTokenFor(source);
+    const staged = await stage(source, branch, given ?? saved, saved !== undefined);
+    try {
+      return findManifests(staged).flatMap((folder): Array<{ pack: string; error?: string; id?: string; name?: string; version?: string | null; description?: string; requires?: string[]; installed?: string | null }> => {
+        try {
+          const manifest = readPackManifest(staged, folder || undefined);
+          return [{ pack: folder, id: manifest.id, name: manifest.name, version: manifest.version ?? null, description: manifest.description ?? "", requires: manifest.requires ?? [], installed: readState(manifest.id)?.version ?? (readState(manifest.id) ? "" : null) }];
+        } catch (error) {
+          return [{ pack: folder, error: error instanceof Error ? error.message : String(error) }];
+        }
+      });
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
+    }
+  };
+
+  /** Installs several packs of one source from one copy of it, each after the packs it needs. */
+  const installMany = async (input: { source: string; branch?: string; token?: string; packs: string[] }): Promise<PackReport[]> => {
+    const source = input.source.trim();
+    const branch = input.branch ? checkBranch(input.branch) : undefined;
+    const given = input.token?.trim() || undefined;
+    const saved = given ? undefined : savedTokenFor(source);
+    const staged = await stage(source, branch, given ?? saved, saved !== undefined);
+    try {
+      const chosen = input.packs.map((folder) => ({ folder: packPath(folder), manifest: readPackManifest(staged, packPath(folder) || undefined) }));
+      const ordered: typeof chosen = [];
+      const visit = (entry: (typeof chosen)[number], depth: number) => {
+        if (ordered.includes(entry) || depth > 10) return;
+        for (const need of entry.manifest.requires ?? []) { const dep = chosen.find((other) => other.manifest.id === need); if (dep) visit(dep, depth + 1); }
+        ordered.push(entry);
+      };
+      for (const entry of chosen) visit(entry, 0);
+      const reports: PackReport[] = [];
+      for (const entry of ordered) {
+        const copy = join(packsDir, `.incoming-${randomBytes(6).toString("hex")}`);
+        cpSync(staged, copy, { recursive: true, verbatimSymlinks: true });
+        reports.push(await installStaged(copy, { source, ...(branch ? { branch } : {}), ...(given ? { given } : {}), ...(saved ? { saved } : {}), ...(entry.folder ? { pack: entry.folder } : {}) }));
+      }
+      return reports;
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
+    }
   };
 
   const onBrainHost = (source: string): boolean => hostOf(source) !== null && hostOf(deps.tokens.brain().remote ?? "") === hostOf(source);
@@ -429,47 +816,88 @@ export function createPacks(deps: PackDeps) {
     return { remote, hasToken, offerBrainToken };
   };
 
+  const serviceRows = (state: PackState, manifest: PackManifest | null) => Object.entries(state.services ?? {}).map(([id, label]) => ({
+    id, name: manifest?.services?.find((service) => service.id === id)?.name ?? id, ...(deps.runtime?.services.status(label) ?? { state: "unsupported" as const }),
+  }));
+
   const list = () => {
-    if (!existsSync(stateDir)) return [];
     const tools = loadPackTools(packsDir);
-    return readdirSync(stateDir).filter((file) => file.endsWith(".json")).flatMap((file) => {
-      const state = readState(file.slice(0, -5));
+    return installedIds().flatMap((id) => {
+      const state = readState(id);
       if (!state) return [];
-      let manifest: PackManifest | null = null;
-      try { manifest = readPackManifest(join(packsDir, state.id)); } catch { /* listed without its manifest */ }
+      const manifest = installedManifest(id);
+      const secrets = deps.runtime?.secrets.get(id) ?? {};
       return [{
         id: state.id, name: manifest?.name ?? state.id, version: state.version ?? null, description: manifest?.description ?? "",
-        source: state.source, ...tokenState(state.id, state.source), installedAt: state.installedAt, teams: Object.entries(state.teams ?? {}).map(([path, team]) => ({ path, ...team })),
+        source: state.source, ...(state.pack ? { pack: state.pack } : {}), ...tokenState(state.id, state.source), installedAt: state.installedAt,
+        teams: Object.entries(state.teams ?? {}).map(([path, team]) => ({ path, ...team })),
         tools: tools.filter((tool) => tool.pack === state.id).map((tool) => tool.name),
-        questions: (manifest?.questions ?? []).map((question) => ({ ...question, answer: state.answers?.[question.id] ?? "" })),
+        requires: manifest?.requires ?? [], neededBy: dependentsOf(id),
+        programs: manifest ? programsOf(manifest) : [],
+        commands: state.commands ?? [],
+        routines: Object.entries(state.routines ?? {}).map(([key, routineId]) => ({ key, id: routineId, name: manifest?.routines?.find((routine) => routine.id === key)?.name ?? key, everyMinutes: manifest?.routines?.find((routine) => routine.id === key)?.everyMinutes ?? null })),
+        services: serviceRows(state, manifest),
+        questions: (manifest?.questions ?? []).map(({ id: questionId, question, hint, secret, default: fallback }) => ({
+          id: questionId, question, ...(hint ? { hint } : {}), ...(fallback ? { default: fallback } : {}),
+          ...(secret ? { secret: true, saved: Boolean(secrets[questionId]), answer: "" } : { answer: state.answers?.[questionId] ?? "" }),
+        })),
       }];
     });
   };
 
-  /** Drops the pack's folder, tools and update record; the bots, brain pages, skills and topics it added stay. */
+  /** Drops the pack's services, routines, commands, folder, update record, keys and token; the bots, brain pages, skills,
+   * topics and the work in its data folder stay. */
   const remove = (id: string): boolean => {
-    if (!readState(id)) return false;
+    const state = readState(id);
+    if (!state) return false;
+    const needed = dependentsOf(id);
+    if (needed.length) throw new BrainRefusal(`Remove ${needed.join(", ")} first: ${needed.length > 1 ? "they need" : "it needs"} ${id}.`);
+    for (const label of Object.values(state.services ?? {})) deps.runtime?.services.remove(label);
+    for (const routineId of Object.values(state.routines ?? {})) deps.runtime?.removeRoutine(routineId);
+    dropRunSpec(deps.dataDir, id);
     rmSync(join(packsDir, id), { recursive: true, force: true });
     rmSync(statePath(id), { force: true });
     if (deps.tokens.get(id)) deps.tokens.set(id, null);
+    deps.runtime?.secrets.drop(id);
     return true;
+  };
+
+  const serviceAction = (id: string, service: string, action: "start" | "stop" | "restart"): ServiceStatus | null => {
+    const label = readState(id)?.services?.[service];
+    if (!label || !deps.runtime) return null;
+    return deps.runtime.services[action](label);
   };
 
   const answer = async (id: string, answers: Record<string, string>, author: BrainAuthor) => {
     const state = readState(id);
     if (!state) throw new BrainRefusal(`No pack ${id} is installed.`);
-    const manifest = readPackManifest(join(packsDir, id));
+    const manifest = readPackManifest(join(packsDir, id), state.pack);
     const known = new Map((manifest.questions ?? []).map((question) => [question.id, question]));
     const next = { ...state.answers };
-    for (const [key, value] of Object.entries(answers)) if (known.has(key)) next[key] = value.trim();
+    const secrets: Record<string, string | null> = {};
+    for (const [key, value] of Object.entries(answers)) {
+      const question = known.get(key);
+      if (!question) continue;
+      if (question.secret) secrets[key] = value.trim() || null;
+      else next[key] = value.trim();
+    }
+    if (Object.keys(secrets).length) runtime().secrets.set(id, secrets);
     state.answers = next;
     writeState(state);
+    await pointBrowserProfiles(id, manifest, state);
+    await restartServices(id);
+    for (const dependent of dependentsOf(id)) await restartServices(dependent);
     const lines = [`---\ntitle: ${manifest.name} setup answers\nsummary: what the person setting up told the team\n---\n# ${manifest.name}: setup answers\n`];
-    for (const [key, question] of known) if (next[key]) lines.push(`## ${question.question}\n\n${next[key]}\n`);
+    for (const [key, question] of known) if (!question.secret && next[key]) lines.push(`## ${question.question}\n\n${next[key]}\n`);
     return saveBrainPage(await deps.brain(), { path: `Company/setup-${id}.md`, content: lines.join("\n"), message: `pack(${id}): setup answers`, author });
   };
 
-  const installBody = z.object({ source: z.string().trim().min(1).max(2048), branch: z.string().trim().max(100).optional(), token: z.string().trim().max(1024).optional() }).strict();
+  const packFolder = z.string().trim().max(200).refine((value) => !isAbsolute(value) && !value.split(/[\\/]/).includes(".."), "must be a folder inside the source");
+  const installBody = z.object({
+    source: z.string().trim().min(1).max(2048), branch: z.string().trim().max(100).optional(), token: z.string().trim().max(1024).optional(),
+    pack: packFolder.optional(), packs: z.array(packFolder).min(1).max(30).optional(),
+  }).strict();
+  const browseBody = z.object({ source: z.string().trim().min(1).max(2048), branch: z.string().trim().max(100).optional(), token: z.string().trim().max(1024).optional() }).strict();
   const updateBody = z.object({ token: z.string().trim().max(1024).optional() }).strict();
   const tokenBody = z.union([z.object({ token: z.string().trim().min(1).max(1024) }).strict(), z.object({ useBrainToken: z.literal(true) }).strict()]);
   const answersBody = z.object({ answers: z.record(z.string(), z.string().max(4000)) }).strict();
@@ -505,13 +933,25 @@ export function createPacks(deps: PackDeps) {
     if (!deps.mayManage(auth)) return json(res, 403, { error: "Only the owner can manage packs." });
     try {
       if (method === "GET" && path === "/api/packs") return json(res, 200, { packs: list() });
+      if (method === "POST" && path === "/api/packs/browse") {
+        const parsed = browseBody.safeParse(await readBody(req));
+        if (!parsed.success) return json(res, 400, { error: "Give the packs' folder or git address as source." });
+        return json(res, 200, { packs: await browse(parsed.data) });
+      }
       if (method === "POST" && path === "/api/packs/install") {
         const parsed = installBody.safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Give the pack's folder or git address as source." });
-        return json(res, 201, await install(parsed.data));
+        const { packs: chosen, ...one } = parsed.data;
+        if (chosen) return json(res, 201, { reports: await installMany({ ...one, packs: chosen }) });
+        return json(res, 201, await install(one));
       }
       const own = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})$/.exec(path);
       if (method === "DELETE" && own) return remove(own[1]!) ? json(res, 200, { removed: own[1] }) : json(res, 404, { error: "That pack is not installed." });
+      const servicePath = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})\/services\/([a-z0-9][a-z0-9-]{0,39})\/(start|stop|restart)$/.exec(path);
+      if (method === "POST" && servicePath) {
+        const status = serviceAction(servicePath[1]!, servicePath[2]!, servicePath[3] as "start" | "stop" | "restart");
+        return status ? json(res, 200, { id: servicePath[2], ...status }) : json(res, 404, { error: "That pack has no such service." });
+      }
       const tokenPath = /^\/api\/packs\/([a-z0-9][a-z0-9-]{0,39})\/token$/.exec(path);
       if (tokenPath && (method === "PUT" || method === "DELETE")) {
         const [status, body] = await setToken(tokenPath[1]!, method === "DELETE" ? null : await readBody(req) ?? {});
@@ -523,7 +963,7 @@ export function createPacks(deps: PackDeps) {
         if (!state) return json(res, 404, { error: "That pack is not installed." });
         const parsed = updateBody.safeParse(await readBody(req) ?? {});
         if (!parsed.success) return json(res, 400, { error: "Only a token may be given." });
-        return json(res, 200, await install({ source: state.source, branch: state.branch, token: parsed.data.token, id: state.id }));
+        return json(res, 200, await install({ source: state.source, branch: state.branch, token: parsed.data.token, id: state.id, ...(state.pack ? { pack: state.pack } : {}) }));
       }
       if (method === "POST" && match?.[2] === "answers") {
         const parsed = answersBody.safeParse(await readBody(req));
@@ -537,7 +977,7 @@ export function createPacks(deps: PackDeps) {
     return PASS;
   };
 
-  return { install, list, answer, remove, routes, packsDir };
+  return { install, installMany, browse, list, answer, remove, serviceAction, routes, packsDir };
 }
 
 export type Packs = ReturnType<typeof createPacks>;
