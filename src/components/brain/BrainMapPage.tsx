@@ -270,7 +270,7 @@ function BrainMap({ layout }: { layout: BrainLayout }) {
           <button type="button" className="ui-icon-button" aria-label={t("brain.zoomOut")} title={t("brain.zoomOut")} onClick={() => zoomAt(0.8)}><Minus size={16} /></button>
           <button type="button" className="ui-icon-button" aria-label={t("brain.fit")} title={t("brain.fit")} onClick={fit}><Maximize2 size={16} /></button>
         </div>
-        <ul aria-label={t("brain.folders")} className={`absolute right-3 top-3 hidden max-w-[55%] flex-wrap justify-end gap-0.5 rounded-2xl p-1 sm:flex ${ELEVATED_FLOAT}`}>
+        <ul aria-label={t("brain.folders")} className={`absolute right-3 top-12 flex max-w-[calc(100%-1.5rem)] flex-wrap justify-end gap-0.5 rounded-2xl p-1 sm:top-3 sm:max-w-[55%] ${ELEVATED_FLOAT}`}>
           {layout.groups.map((name) => (
             <li key={name || "."}>
               <button type="button" aria-pressed={group === name} onClick={() => setGroup((current) => (current === name ? null : name))}
