@@ -1,5 +1,6 @@
-import { EXIT, flag, usageError } from "./args.ts";
+import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { confirmPlan } from "./fleet.ts";
 
 type Rec = Record<string, any>;
 
@@ -102,6 +103,12 @@ export async function packVerb(ctx: VerbContext): Promise<VerbOutcome> {
     }
     case "pack remove": {
       const id = positional(ctx, "pack id (pack list shows them)");
+      const { packs } = await client.json<{ packs: Rec[] }>("/api/packs");
+      const pack = packs.find((candidate) => candidate.id === id);
+      if (!pack) throw new HeadlessError(`no pack ${id} is installed`, EXIT.notFound, "pack list shows them");
+      const stop = await confirmPlan(ctx, client, { doing: `Remove pack ${id}`, note: "its bots, brain pages, skills and topics stay",
+        lines: [`  ${pack.name} ${pack.version ?? ""} · ${pack.source}`.trimEnd()], result: { action: "remove", pack: { id, name: pack.name, version: pack.version ?? null } } });
+      if (stop) return stop;
       await client.json<Rec>(`/api/packs/${encodeURIComponent(id)}`, { method: "DELETE" });
       return done({ removed: id }, [`removed ${id}: its bots, brain pages and skills stay`]);
     }

@@ -144,7 +144,7 @@ const stepLines = (steps: readonly Step[], done: string) => {
 
 /** Prints what a destructive verb would touch; with --dry-run that is the answer. Without --yes it asks, and only a
  * person at a terminal can say yes: a script without --yes stops here. */
-async function confirmPlan(ctx: VerbContext, client: HeadlessClient, plan: { doing: string; note: string; lines: string[]; result: Rec }): Promise<VerbOutcome | null> {
+export async function confirmPlan(ctx: VerbContext, client: HeadlessClient, plan: { doing: string; note: string; lines: string[]; result: Rec }): Promise<VerbOutcome | null> {
   const where = await serverLabel(client);
   const header = `${plan.doing} on ${where}, ${plan.note}:`;
   if (ctx.flags["dry-run"] === true) {
