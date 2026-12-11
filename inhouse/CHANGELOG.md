@@ -14,9 +14,10 @@ Four cases go into `known-failures.txt`: registry-c2-env, registry-c2-start, tts
 same way on a clean `upstream/main` worktree on this box (11 Dec), so they are not ours.
 Second run: two more known. The Gemini sign-in card case fails on a clean `upstream/main` (22f1e2d) too; the other
 registry-c2-start case waits in the same `boot` helper as its listed sibling, which passed and failed on upstream by
-run. Vitest retries a failed case once (`--retry=1`): automations-lifecycle (13.8 s for steps timed against a schedule),
-working-copy-state and grok-link failed only under the full run's load and pass alone. Xvfb runs with `-ac`, since the
-electron updater case lost its X authorisation in the full run while passing alone.
+run. Each run then failed a different set under load that passes alone (automations-lifecycle at 13.8 s against a
+schedule, working-copy-state, grok-link, all nine usage-attribution cases on 409), so `full-test.sh` runs the files of
+any unexpected failure again, alone, after the full run: a case counts only if it fails there too, and the log lists
+the ones that passed alone. Xvfb runs with `-ac`.
 Core files touched: 1 (`server/index.ts`, 3 lines changed, no growth).
 Verify: `inhouse/full-test.sh` green for HEAD.
 

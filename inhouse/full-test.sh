@@ -14,7 +14,7 @@ rm -f "$LOG/full-test.ok" "$json" "$fails"
 {
   echo "== full test of $sha started $(date '+%F %T')"
   x=""; [ "$(uname)" = Linux ] && command -v xvfb-run >/dev/null && x="xvfb-run -a -s -ac"  # electron cases need an X server the run owns; a desktop :0 may refuse it
-  $x pnpm vitest run --testTimeout=60000 --retry=1 --reporter=dot --reporter=json --outputFile.json="$json"; v=$?  # 60 s: this VM is ~3x slower than upstream CI
+  $x pnpm vitest run --testTimeout=60000 --reporter=dot --reporter=json --outputFile.json="$json"; v=$?  # 60 s: this VM is ~3x slower than upstream CI
   echo "== vitest exit $v  $(date +%T)"
   pnpm broker:test;          b=$?; echo "== broker:test exit $b  $(date +%T)"
   pnpm test:electron;        e=$?; echo "== test:electron exit $e  $(date +%T)"
@@ -42,6 +42,24 @@ rm -f "$LOG/full-test.ok" "$json" "$fails"
       unexpected=$(grep -vxFf inhouse/known-failures.txt "$fails" || true)
       echo "== failing vitest cases ($(wc -l < "$fails" | tr -d ' ') total, listed in $fails):"; cat "$fails"
       echo "== not in known-failures.txt: $(printf '%s' "$unexpected" | grep -c . || true)"
+      if [ -n "$unexpected" ]; then
+        rerun=$LOG/full-test-$sha.rerun.json; rm -f "$rerun"
+        files=$(printf '%s\n' "$unexpected" | sed 's/ :: .*//' | sort -u)
+        echo "== their files again, alone: $(echo $files)"
+        $x pnpm vitest run --testTimeout=60000 --reporter=dot --reporter=json --outputFile.json="$rerun" $files
+        again=$(node -e '
+          let r; try { r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(3); }
+          for (const t of r.testResults || []) {
+            const failed = (t.assertionResults || []).filter((a) => a.status === "failed");
+            if (t.status === "failed" && failed.length === 0) process.exit(3);
+            for (const a of failed) console.log(`${t.name.replace(process.cwd() + "/", "")} :: ${a.fullName}`);
+          }
+        ' "$rerun") || again=$unexpected
+        flaky=$(printf '%s\n' "$unexpected" | grep -vxFf <(printf '%s\n' "$again") || true)
+        unexpected=$(printf '%s\n' "$unexpected" | grep -xFf <(printf '%s\n' "$again") || true)
+        echo "== failed in the full run, passed alone ($(printf '%s' "$flaky" | grep -c . || true)):"; printf '%s\n' "$flaky"
+        echo "== failed alone too ($(printf '%s' "$unexpected" | grep -c . || true)):"; printf '%s\n' "$unexpected"
+      fi
     else
       unexpected="vitest json malformed or incomplete (parse exit $j)"; echo "== $unexpected"
     fi
