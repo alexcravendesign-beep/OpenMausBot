@@ -79,11 +79,11 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>(), restarts: [] as string[], started: [] as string[], node: process.execPath };
+  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>(), restarts: [] as string[], started: [] as string[], node: process.execPath, brainCalls: 0 };
   const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, cdpUrls: {} as Record<string, string>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
-    brain: () => brain.enable(), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains), tokens: brain.packTokens,
+    brain: () => (machine.brainCalls++, brain.enable()), addBrainEmailDomains: (domains) => brain.addEmailDomains(domains), tokens: brain.packTokens,
     importTeam: async (folder) => {
       calls.teams += 1;
       if (folder.kind !== "package") throw new Error("not a package");
@@ -118,6 +118,7 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
       putRoutine: (id, routine) => { const key = id ?? `routine-${machine.routines.size + 1}`; machine.routines.set(key, routine); return key; },
       removeRoutine: (id) => { machine.routines.delete(id); },
       routineExists: (id) => machine.routines.has(id),
+      setRoutineCode: (id, code) => { const held = machine.routines.get(id); if (held) held.code = code; return Boolean(held); },
     },
   });
   const call = async (method: string, path: string, body?: unknown, auth = OWNER) => {
@@ -144,12 +145,16 @@ describe("packs", () => {
     expect((await call("POST", "/api/packs/install", { source }))!.status).toBe(201);
     await call("POST", "/api/packs/news/services/relay/stop");
     expect(await packs.repoint(), "nothing to do while Node stays put").toEqual({ moved: [], failed: [] });
+    [...machine.routines.values()][0]!.everyMinutes = 15;
+    machine.brainCalls = 0;
 
     machine.node = "/opt/homebrew/Cellar/node/23.1.0/bin/node";
     machine.started.length = 0;
     expect(await packs.repoint()).toEqual({ moved: ["news"], failed: [] });
     expect(readFileSync(join(dataDir, "packs/.bin/news"), "utf8")).toContain("'/opt/homebrew/Cellar/node/23.1.0/bin/node'");
     expect([...machine.routines.values()][0]!.code).toContain("/opt/homebrew/Cellar/node/23.1.0/bin/node");
+    expect([...machine.routines.values()][0]!.everyMinutes, "the owner's schedule stays").toBe(15);
+    expect(machine.brainCalls, "a brain the owner turned off stays off").toBe(0);
     const units = [...machine.services.values()];
     expect(units.map((unit) => unit.argv[0])).toEqual(["/opt/homebrew/Cellar/node/23.1.0/bin/node", "/opt/homebrew/Cellar/node/23.1.0/bin/node"]);
     expect(units.map((unit) => `${unit.label.split("-").at(-1)}:${unit.state}`).sort()).toEqual(["preview:running", "relay:stopped"]);

@@ -20,7 +20,7 @@ import {
 export { PACK_FORMAT, botFolderName, packManifestSchema, readPackManifest, type PackManifest } from "./inhouse-pack-manifest.ts";
 import type { PackToken } from "./inhouse-brain-config.ts";
 import {
-  checkPrograms, currentPlatform, dropRunSpec, RUN_AS_NODE_ENV, packBinDir, packDataDir, packLogDir, runnerArgv, serviceLabel, writeRunSpec,
+  checkPrograms, currentPlatform, dropRunSpec, RUN_AS_NODE_ENV, packBinDir, packDataDir, packLogDir, runnerArgv, runSpecPath, serviceLabel, writeRunSpec,
   type Platform, type ProgramCheck, type RunSpec, type ServiceHost, type ServiceStatus,
 } from "./inhouse-pack-runtime.ts";
 import { checkBranch, cloneBrain, isAccessRefusal, remoteRefusal } from "./inhouse-brain-sync.ts";
@@ -89,6 +89,8 @@ export interface PackRuntimeDeps {
   putRoutine(id: string | undefined, routine: PackRoutine): string;
   removeRoutine(id: string): void;
   routineExists(id: string): boolean;
+  /** Replaces only the script of routine `id`, keeping the owner's schedule and switch; false when it no longer exists. */
+  setRoutineCode(id: string, code: string): boolean;
   secrets: { get(pack: string): Record<string, string>; set(pack: string, values: Record<string, string | null>): void; drop(pack: string): void };
   platform?: Platform | null;
   path?: string;
@@ -434,7 +436,16 @@ export function createPacks(deps: PackDeps) {
   };
 
   /** Writes the run file and wrappers, then brings the pack's routines and services level with its manifest. */
-  const applyRuntime = async (id: string, manifest: PackManifest, state: PackState, report: PackReport, carried: Set<string>, keepSetup = false) => {
+  const routineCode = (node: string, id: string, routine: string) => {
+    const command = "ELECTRON_RUN_AS_NODE=1 " + shellLine(runnerArgv(deps.dataDir, node, "routine", id, routine));
+    return `const run = await tools.shell(${JSON.stringify(command)});\nreturn { state: { output: String(run.output).slice(-500) } };`;
+  };
+  const installService = (id: string, manifest: PackManifest, state: PackState, service: NonNullable<PackManifest["services"]>[number], cwd: string, label: string) =>
+    runtime().services.install({
+      label, description: `${manifest.name}: ${service.name}`, argv: runnerArgv(deps.dataDir, runtime().node, "service", id, service.id),
+      cwd, log: join(packLogDir(deps.dataDir, id), `${service.id}.log`), env: { ...RUN_AS_NODE_ENV },
+    }, { start: !state.stoppedServices?.includes(service.id) });
+  const applyRuntime = async (id: string, manifest: PackManifest, state: PackState, report: PackReport, carried: Set<string>) => {
     if (!usesRuntime(manifest) && !state.routines && !state.services && !state.commands) return;
     const run = runtime();
     const spec = await runSpecFor(id, manifest, state);
@@ -447,8 +458,8 @@ export function createPacks(deps: PackDeps) {
     const hidden: string[] = [];
     for (const [variable, from] of Object.entries(spec.secrets)) { const value = from.pack === id ? secrets[from.key] : run.secrets.get(from.pack)[from.key]; if (value) { env[variable] = value; hidden.push(value); } }
     mkdirSync(spec.env.OMB_PACK_DATA!, { recursive: true });
-    const setupDone: Record<string, string> = { ...(keepSetup ? state.setup : {}) };
-    for (const step of keepSetup ? [] : manifest.setup ?? []) {
+    const setupDone: Record<string, string> = {};
+    for (const step of manifest.setup ?? []) {
       const print = fingerprint(spec.env.OMB_PACK_DIR!, step);
       if (carried.has(step.name)) { setupDone[step.name] = print; report.setup.push({ name: step.name, ok: true, skipped: true }); continue; }
       const argv = step.run.map((part) => expand(part, placesOf(id, state.pack), spec.env));
@@ -462,12 +473,11 @@ export function createPacks(deps: PackDeps) {
       const had = state.routines?.[routine.id];
       const botId = routineBot(manifest, state, routine.bot);
       if (!botId) { report.routines.failed.push(`${routine.name}: no bot ${routine.bot ?? "from the pack"} to run it`); if (had) routines[routine.id] = had; continue; }
-      const command = "ELECTRON_RUN_AS_NODE=1 " + shellLine(runnerArgv(deps.dataDir, run.node, "routine", id, routine.id));
       try {
         const routineId = run.putRoutine(had && run.routineExists(had) ? had : undefined, {
           key: `${id}/${routine.id}`, name: routine.name, botId, everyMinutes: routine.everyMinutes, paused: routine.paused === true,
           prompt: `${manifest.name} pack: starts ${routine.id} every ${routine.everyMinutes} minutes without the AI.`,
-          code: `const run = await tools.shell(${JSON.stringify(command)});\nreturn { state: { output: String(run.output).slice(-500) } };`,
+          code: routineCode(run.node, id, routine.id),
         });
         routines[routine.id] = routineId;
         (had === routineId ? report.routines.updated : report.routines.added).push(routine.name);
@@ -481,10 +491,7 @@ export function createPacks(deps: PackDeps) {
     for (const service of manifest.services ?? []) {
       if (!(service.id in spec.services)) continue;
       const label = serviceLabel(run.services.kind, deps.dataDir, id, service.id);
-      const status = run.services.install({
-        label, description: `${manifest.name}: ${service.name}`, argv: runnerArgv(deps.dataDir, run.node, "service", id, service.id),
-        cwd: spec.services[service.id]!.cwd, log: join(packLogDir(deps.dataDir, id), `${service.id}.log`), env: { ...RUN_AS_NODE_ENV },
-      }, { start: !state.stoppedServices?.includes(service.id) });
+      const status = installService(id, manifest, state, service, spec.services[service.id]!.cwd, label);
       services[service.id] = label;
       report.services.push({ id: service.id, name: service.name, ...status });
     }
@@ -830,7 +837,14 @@ export function createPacks(deps: PackDeps) {
       const state = readState(id), manifest = installedManifest(id);
       if (!state || !manifest || state.node === node || (!state.commands?.length && !state.routines && !state.services)) continue;
       try {
-        await applyRuntime(id, manifest, state, emptyReport(manifest, []), new Set(), true);
+        const spec = JSON.parse(readFileSync(runSpecPath(deps.dataDir, id), "utf8")) as RunSpec;
+        writeRunSpec(deps.dataDir, node, spec, state.commands ?? []);
+        for (const [routine, routineId] of Object.entries(state.routines ?? {})) deps.runtime!.setRoutineCode(routineId, routineCode(node, id, routine));
+        for (const service of manifest.services ?? []) {
+          const label = state.services?.[service.id], held = spec.services[service.id];
+          if (label && held) installService(id, manifest, state, service, held.cwd, label);
+        }
+        state.node = node;
         writeState(state);
         moved.push(id);
       } catch (error) {

@@ -101,5 +101,6 @@ export function packRuntime(app: { dataDir: string; appUrl: () => string; routin
     },
     removeRoutine: (id) => { app.routines()?.remove(id); },
     routineExists: (id) => Boolean(app.routines()?.routineById(id)),
+    setRoutineCode: (id, code) => Boolean(app.routines()?.update(id, { script: { code } })),
   };
 }
