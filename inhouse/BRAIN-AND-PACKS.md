@@ -37,10 +37,51 @@ A folder or git repo with a `pack.json` (`format: "openmausbot.pack"`; the schem
 | `browserProfiles` | My Chrome profiles; `cdpUrl` attaches to a Chrome already running on this server, `bots` names who uses it. |
 | `everyBotRules` | Set only when the install's own rules are empty. |
 | `emailDomains` | Added to the brain's company domains. |
-| `questions` | Answered with `pack answer`; the answers become `Company/setup-<id>.md`. |
+| `questions` | Answered in Brain settings or with `pack answer`; the answers become `Company/setup-<id>.md`. A question with `env` also sets that variable for the pack's commands, routines and services, `default` fills it until answered, and a `secret` answer is kept in `config.json`, never on the page. |
+| `requires` | Packs installed with this one (Settings ticks them too). Their answers and `env` reach this pack's programs. |
+| `skillsOnly`, `skillsSkip`, `topicsOnly` | Lets several packs share one repo: each takes only its own skills and bots' topics. |
+| `topicsSkip` | Topic file names never installed, for pages that describe only the box the pack came from. |
+| `programs` | What the pack's programs need: `commands` on the PATH, `fonts` or `paths` (a macOS app), with `install` commands for `brew`, `apt`, `dnf` or `npm` and the `platforms` it applies to. Install and Settings list each missing one with its command; nothing is installed without the owner. |
+| `env` | Variables for the pack's programs. `{home}` is the folder holding `pack.json`, `{root}` the pack's root, `{data}` the pack's data folder in the app's data folder, `{NAME}` an earlier variable. |
+| `commands`, `setup`, `routines`, `services` | The four places a script can live, below. |
+
+## The four places for a script
+Every program a pack brings lives in exactly one place:
+
+| Place | For | Declared as |
+|---|---|---|
+| Pack tool | Anything a bot runs while working | `commands`: `name`, `path` in the pack, `description`, `timeoutSeconds`. It is on every bot's PATH and is a brain tool; `tool: false` keeps it on the PATH only, for a routine or service to start. |
+| Skill | A script that belongs to a written standard | A file in the skill's folder, run as the skill's `SKILL.md` says. |
+| Routine | Anything on a timer | `routines`: `id`, `name`, `run` (argv), `everyMinutes` (5 to 1440). It becomes an upstream routine script that starts `run` in the background and returns, so a long job is not cut off at the routine's 30 s limit. |
+| Service | Anything that runs all the time | `services`: `id`, `name`, `run`, `cwd`, `platforms`, `repeatSeconds` for a job that exits and runs again after that long. |
+
+`setup` steps (such as `npm ci` in a folder of the pack) run after each install or update whose files changed.
+Every program starts through one runner in the app's data folder, which reads the pack's answers, keys and `env`
+when it starts, so a changed answer reaches the next run. It sees `OMB_APP_URL`, `OMB_DATA_DIR`, `OMB_BRAIN_DIR`,
+`OMB_SKILLS_DIR`, `OMB_PACK_ID`, `OMB_PACK_DIR`, `OMB_PACK_HOME` and `OMB_PACK_DATA`. Output goes to
+`pack-logs/<id>/` in the data folder. A script never names a machine's folders, addresses or accounts: they come
+from a question, `env` or these variables.
+
+## Services
+A service is a launchd user agent on macOS (`~/Library/LaunchAgents`) and a systemd user unit on Linux
+(`~/.config/systemd/user`; the box needs `loginctl enable-linger` for services to run while no one is signed in).
+Its name carries a hash of the app's data folder, so two copies of the app never share one. Install starts it;
+Brain settings shows each service's state with Start, Stop and Restart, and the last lines of its log when it is
+not running; removing the pack stops and deletes it. On a machine with neither, the pack installs and its services
+show as not supported.
+
+## Writing a pack
+1. Put each workstream in its own folder with a `pack.json`; one repo can hold several (`packs/<id>/pack.json`),
+   with a core pack the others `require`.
+2. Name the bots' teams, skills and topics it brings, and nothing more.
+3. Move each script into one of the four places, read folders and addresses from variables, and ask for the rest.
+4. List the programs it needs with their install commands on macOS and Linux.
+5. Never put a key, token, password or sign-in in the pack: ask for it with a `secret` question.
+6. Install it on a test copy of the app, run its tools, then remove it and check only its own parts went.
 
 Installing again updates: new pages and skills arrive, a page or skill changed on the install since is kept and
-reported, a team already added is not added again.
+reported, a team already added is not added again. Removing a pack deletes its tools, routines, services, data
+folder, logs, saved token and secret answers; the bots, pages, skills and topics it added stay.
 
     openmausbot pack install SOURCE [--branch B] [--token-env NAME]
     openmausbot pack update ID [--token-env NAME] | remove ID [--dry-run] [--yes] | list | answer ID --set QUESTION=TEXT

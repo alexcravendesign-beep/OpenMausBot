@@ -387,6 +387,26 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
     brain: (): { remote: string | null; token: string | null } => ({ remote: settings().remote, token: settings().token }),
   };
 
+  const packSecrets = {
+    get: (pack: string): Record<string, string> => ({ ...deps.config()?.packSecrets?.[pack] }),
+    set: (pack: string, values: Record<string, string | null>): void => {
+      const next: BrainConfig = { ...deps.config() };
+      const own = { ...next.packSecrets?.[pack] };
+      for (const [key, value] of Object.entries(values)) {
+        if (value) own[key] = value;
+        else delete own[key];
+      }
+      const all = { ...next.packSecrets, [pack]: own };
+      if (!Object.keys(own).length) delete all[pack];
+      if (Object.keys(all).length) next.packSecrets = all;
+      else delete next.packSecrets;
+      deps.save(brainConfigSchema.parse(next));
+    },
+    drop: (pack: string): void => {
+      if (deps.config()?.packSecrets?.[pack]) packSecrets.set(pack, Object.fromEntries(Object.keys(deps.config()!.packSecrets![pack]!).map((key) => [key, null])));
+    },
+  };
+
   const enable = async (): Promise<string> => {
     if (!settings().enabled) applySettings({ enabled: true });
     const dir = await whenReady();
@@ -400,7 +420,7 @@ export function createInhouseBrain(deps: InhouseBrainDeps) {
   };
 
   return {
-    settings, root, status, enable, addEmailDomains, packTokens, mounts, promptPart, recall, routes, syncNow, packsDir, emit,
+    settings, root, status, enable, addEmailDomains, packTokens, packSecrets, mounts, promptPart, recall, routes, syncNow, packsDir, emit,
     start: () => { if (settings().enabled && settings().remote && settings().syncMinutes !== 0) void syncNow(); schedule(); },
     stop: () => {
       if (timer) clearInterval(timer);

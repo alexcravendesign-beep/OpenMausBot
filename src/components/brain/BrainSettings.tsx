@@ -6,6 +6,8 @@ import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { KEY_FIELD } from "../keys/KeyRow";
+import { Select } from "../Select";
+import { AddPacks, PackRuntime, type PackRuntimeInfo } from "./BrainPacks";
 import { Segmented, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows, SettingsTag, StatusDot, Switch } from "../SettingsPrimitives";
 
 interface SyncResult { state: string; detail?: string; at: string }
@@ -16,7 +18,7 @@ export interface BrainStatus {
   promptOff: string[]; alwaysPages: string[] | null; rulesPeopleOnly: boolean; block: { bytes: number; limit: number; cut: boolean };
   search: { mode: "semantic" | "keyword"; reason: string }; lock: { held: boolean; since: string | null };
 }
-interface Pack {
+interface Pack extends PackRuntimeInfo {
   id: string; name: string; version: string | null; source: string; remote: boolean; hasToken: boolean; offerBrainToken: boolean;
   teams: Array<{ path: string; section: string; bots: number; botIds?: Array<{ id: string; name: string }> }>;
 }
@@ -85,10 +87,10 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
                 {status.lastError && <StatusDot tone="warning" />}
               </SettingRow>
               <SettingRow title={t("brain.settings.interval")} subtitle={t("brain.settings.intervalHint")}>
-                <select aria-label={t("brain.settings.interval")} className="h-7 rounded-lg bg-app px-2 text-[13px] text-ink" value={status.syncMinutes} disabled={!status.remote || busy !== null}
+                <Select size="sm" aria-label={t("brain.settings.interval")} value={status.syncMinutes} disabled={!status.remote || busy !== null}
                   onChange={(event) => save({ syncMinutes: Number(event.target.value) })}>
                   {intervals.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? t("brain.settings.off") : t("brain.settings.everyMinutes", { count: minutes })}</option>)}
-                </select>
+                </Select>
               </SettingRow>
             </SettingsRows>
           </SettingsGroup>
@@ -150,6 +152,7 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
 
           <SettingsGroup label={t("brain.settings.packs")} block="packs">
             <SettingsRows>
+              <AddPacks busy={busy} run={run} onInstalled={async () => { await loadPacks(); await refresh(); }} />
               {packs.length ? packs.map((pack) => {
                 const created = pack.teams.flatMap((team) => team.botIds ?? []);
                 return (
@@ -189,6 +192,7 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
                         {pack.hasToken && <button type="button" className="ui-button ui-button-sm" disabled={busy !== null} onClick={() => void setToken(pack.id, null)}>{t("brain.settings.tokenRemove")}</button>}
                       </div>
                     ))}
+                    <PackRuntime id={pack.id} info={pack} busy={busy} run={run} reload={loadPacks} />
                     {created.length > 0 && (
                       <ul className="flex flex-col gap-0.5 text-[12px]" aria-label={t("brain.settings.packBots", { name: pack.name })}>
                         {created.map((bot) => <li key={bot.id} className="flex gap-2"><span className="text-ink">{bot.name}</span><code className="text-ink-secondary">{bot.id}</code></li>)}

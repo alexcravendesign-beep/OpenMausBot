@@ -17,6 +17,7 @@ export const browserResource = (session: string) => `browser:${session}`;
 export const SHARED_CHROME_IDLE_HANDOVER_MS = 10 * 60_000;
 
 /** One key for every way of writing a server Chrome's DevTools address: a bare port, host:port, or an http(s)/ws(s) URL. */
+export const sharedChromeFor = (cdpUrl: string | undefined): string | undefined => (cdpUrl ? sharedChromeKey(cdpUrl) : undefined);
 export function sharedChromeKey(cdpUrl: string): string {
   const trimmed = cdpUrl.trim();
   if (/^\d+$/.test(trimmed)) return `127.0.0.1:${trimmed}`;
