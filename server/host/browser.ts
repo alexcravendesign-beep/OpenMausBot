@@ -37,7 +37,6 @@ import { AudienceBrowsers, audienceBrowserSuffix } from "../browser/audience.ts"
 import type { BrowserSitesTarget } from "../browser-sites.ts";
 import { namedUploadPaths } from "../browser-upload.ts";
 import { createBrowserDaemons } from "./browser-daemons.ts";
-import { sharedChromeKey } from "./browser-seats.ts";
 import type { BrowserSitesRef } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage, type LauncherBox } from "../browser/chrome/wrapper.ts";
@@ -591,11 +590,6 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     if (!profileId || CLOUD_HOME || deps.HOSTED_WORKSPACE) return undefined;
     return cfg.browserProfiles?.find((profile) => profile.id === profileId && profile.browser === "chrome")?.cdpUrl;
   }
-  /** The server Chrome a bot's browser attaches to through its profile's cdpUrl, as host:port; bots attached to one take turns. */
-  function sharedChromeOf(profile: string | undefined): string | undefined {
-    const cdpUrl = profileCdpUrl(browserProfileIdOf(profile));
-    return cdpUrl ? sharedChromeKey(cdpUrl) : undefined;
-  }
   function myChromeAvailable(): boolean {
     return DESKTOP_MANAGED || browserEngineAttachCdpUrl(cfg) !== null || Boolean(lentChrome?.lender());
   }
@@ -994,7 +988,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
 
   return {
     browserRuntime, browserLive, browserRoom, usedBrowserSessions, browserSweep, temporaryBrowserSessions, browserIdleMs: idleMs,
-    currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration, sharedChromeOf,
+    currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, lentChromeSummary, usesMyChrome, browserSessionSpec, browserIntegration, profileCdpUrlOf: (profile: string | undefined) => profileCdpUrl(browserProfileIdOf(profile)),
     browserReady, currentBrowserSpec, loginInput, browserSystemPrompt, signedInSitesRefusal, closeBrowser, browserEngineSwitched,
     eraseDeletedBrowser, engineSummary, engineBrowsers, browserAudience, browserSessionsOf, signedInSitesTarget, uploadPaths,
     eraseAudienceBrowsers, browserOwners, closeCapBrowsers, signInBackupRoutes, browserPageUrl, browserFrame,

@@ -127,7 +127,7 @@ function runPackTool(tool: PackTool, input: Record<string, unknown>, env: NodeJS
   const argv = packToolArgv(tool, input);
   return new Promise((done) => {
     const child = spawn(argv[0]!, argv.slice(1), {
-      cwd: tool.dir, stdio: ["pipe", "pipe", "pipe"],
+      cwd: tool.dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
       env: { ...process.env, ...env, ...(tool.runner ? { ELECTRON_RUN_AS_NODE: "1" } : {}), OMB_PACK_DIR: tool.packDir, OMB_TOOL_INPUT: JSON.stringify(input) },
     });
     let out = "", err = "";

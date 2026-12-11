@@ -320,7 +320,7 @@ function gitEnv(): NodeJS.ProcessEnv {
 
 export function git(root: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string } = {}): SpawnSyncReturns<string> {
   return spawnSync("git", ["-c", "core.quotePath=false", "-c", "commit.gpgSign=false", "--literal-pathspecs", ...args], {
-    cwd: root, encoding: "utf8", env: { ...gitEnv(), ...options.env }, timeout: options.timeoutMs ?? 20_000, input: options.input, maxBuffer: 16 * 1024 * 1024,
+    cwd: root, encoding: "utf8", env: { ...gitEnv(), ...options.env }, timeout: options.timeoutMs ?? 20_000, input: options.input, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
   });
 }
 
@@ -330,7 +330,7 @@ export interface GitResult { status: number | null; stdout: string; stderr: stri
 export function gitAsync(root: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<GitResult> {
   return new Promise((resolve) => {
     const child = spawn("git", ["-c", "core.quotePath=false", "-c", "commit.gpgSign=false", "--literal-pathspecs", ...args], {
-      cwd: root, env: { ...gitEnv(), ...options.env }, stdio: ["ignore", "pipe", "pipe"],
+      cwd: root, env: { ...gitEnv(), ...options.env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
     });
     let stdout = "", stderr = "", error: Error | undefined;
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if (stdout.length < 16 * 1024 * 1024) stdout += chunk; });

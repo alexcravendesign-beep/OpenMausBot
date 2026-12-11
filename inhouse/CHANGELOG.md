@@ -2,6 +2,19 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-11 — full suite on the pack work: in-house guard fixes, four upstream failures known
+
+What: the pack and brain work broke six repo guards, now met: `server/inhouse-packs.ts` split (manifest and pack-file
+helpers in `server/inhouse-pack-manifest.ts`) and `server/host/browser.ts` back to 1,000 lines; Brain settings uses
+`<Select>`; the brain and pack `OMB_*` names are classified (box: brain dir, bot name, activity, email domains, rules
+lock, packs dir, pack dir, tool input; server only: app URL, pack id, home and data, images-person-only, surface
+strict); `BrainMapPage` is preloaded on Cloud; pt-BR has the Brain strings; every new spawn sets `windowsHide`.
+`full-test.sh` runs vitest under `xvfb-run` on a Linux box with no display, for the electron cases.
+Four cases go into `known-failures.txt`: registry-c2-env, registry-c2-start, tts audio-length and gh-dbus fail the
+same way on a clean `upstream/main` worktree on this box (11 Dec), so they are not ours.
+Core files touched: 1 (`server/index.ts`, 3 lines changed, no growth).
+Verify: `inhouse/full-test.sh` green for HEAD.
+
 ## 2026-12-10 — the team brain and customer packs, native to the app
 
 What: (1) the brain (`server/inhouse-brain*.ts`): a git repo of Markdown pages in the data folder, with search, lessons,

@@ -137,7 +137,7 @@ if (mode === "routine") {
   try { const pid = Number(fs.readFileSync(pidFile, "utf8")); if (pid > 0) { process.kill(pid, 0); console.log(name + " is still running (pid " + pid + ")"); process.exit(0); } } catch {}
   const log = fs.openSync(path.join(logs, name + ".log"), "a");
   fs.writeSync(log, "== " + new Date().toISOString() + " " + name + " started\n");
-  const child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, detached: true, stdio: ["ignore", log, log] });
+  const child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, detached: true, stdio: ["ignore", log, log], windowsHide: true });
   child.on("error", (error) => { fs.writeSync(log, name + " could not start: " + error.message + "\n"); process.exit(1); });
   if (child.pid) { fs.writeFileSync(pidFile, String(child.pid)); child.unref(); console.log("started " + name + " (pid " + child.pid + ")"); process.exit(0); }
 } else if (mode === "service" && entry.repeatSeconds) {
@@ -145,14 +145,14 @@ if (mode === "routine") {
   const again = () => { child = null; if (!stopping) setTimeout(tick, entry.repeatSeconds * 1000); };
   const tick = () => {
     if (stopping) return;
-    child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, stdio: "inherit" });
+    child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, stdio: "inherit", windowsHide: true });
     child.on("error", (error) => { console.error(name + " could not start: " + error.message); again(); });
     child.on("exit", again);
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => { stopping = true; if (child) child.on("exit", () => process.exit(0)).kill(signal); else process.exit(0); });
   tick();
 } else {
-  const child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, stdio: "inherit" });
+  const child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, stdio: "inherit", windowsHide: true });
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => fail(name + " could not start: " + error.message));
   child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
@@ -216,9 +216,9 @@ export interface ServiceHost {
 }
 
 export type Exec = (command: string, args: readonly string[]) => { code: number; stdout: string; stderr: string };
-const execSync: Exec = (command, args) => {
+const runCommand: Exec = (command, args) => {
   const runtimeDir = process.platform === "linux" && !process.env.XDG_RUNTIME_DIR && typeof process.getuid === "function" ? { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` } : {};
-  const done = spawnSync(command, args, { encoding: "utf8", timeout: 20_000, env: { ...process.env, ...runtimeDir } });
+  const done = spawnSync(command, args, { encoding: "utf8", timeout: 20_000, windowsHide: true, env: { ...process.env, ...runtimeDir } });
   return { code: done.status ?? (done.error ? 127 : 1), stdout: done.stdout ?? "", stderr: done.stderr ?? (done.error?.message ?? "") };
 };
 
@@ -233,10 +233,10 @@ const xml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;"
 const tail = (file: string) => { try { return readFileSync(file, "utf8").trim().split("\n").slice(-3).join("\n").slice(-600); } catch { return undefined; } };
 
 export function systemdHost(options: { home: string; exec?: Exec; configHome?: string }): ServiceHost {
-  const exec = options.exec ?? execSync;
+  const runCtl = options.exec ?? runCommand;
   const unitDir = join(options.configHome ?? join(options.home, ".config"), "systemd", "user");
   const unitFile = (label: string) => join(unitDir, `${label}.service`);
-  const ctl = (...args: string[]) => exec("systemctl", ["--user", ...args]);
+  const ctl = (...args: string[]) => runCtl("systemctl", ["--user", ...args]);
   const logs = new Map<string, string>();
   const status = (label: string): ServiceStatus => {
     if (!existsSync(unitFile(label))) return { state: "missing" };
@@ -283,13 +283,13 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
 const sleepSync = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 export function launchdHost(options: { home: string; uid: number; exec?: Exec; pause?: (ms: number) => void }): ServiceHost {
-  const exec = options.exec ?? execSync, pause = options.pause ?? sleepSync;
+  const runCtl = options.exec ?? runCommand, pause = options.pause ?? sleepSync;
   const agentDir = join(options.home, "Library", "LaunchAgents");
   const plist = (label: string) => join(agentDir, `${label}.plist`);
   const domain = `gui/${options.uid}`;
   const status = (label: string): ServiceStatus => {
     if (!existsSync(plist(label))) return { state: "missing" };
-    const shown = exec("launchctl", ["print", `${domain}/${label}`]);
+    const shown = runCtl("launchctl", ["print", `${domain}/${label}`]);
     const log = /<key>StandardOutPath<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(plist(label), "utf8"))?.[1];
     const detail = tail(log ?? "");
     if (shown.code !== 0) return { state: "stopped", ...(detail ? { detail } : {}) };
@@ -298,15 +298,15 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec; p
     const running = state === "running", starting = !running && (state?.startsWith("spawn") === true || pid !== undefined);
     return { state: running ? "running" : starting ? "starting" : exit ? "failed" : "stopped", ...(pid ? { pid } : {}), ...(!running && !starting && detail ? { detail } : {}) };
   };
-  const loaded = (label: string) => exec("launchctl", ["print", `${domain}/${label}`]).code === 0;
+  const loaded = (label: string) => runCtl("launchctl", ["print", `${domain}/${label}`]).code === 0;
   // launchctl bootout returns before the job has left the domain, and bootstrap fails until it has.
   const unload = (label: string) => {
-    exec("launchctl", ["bootout", `${domain}/${label}`]);
+    runCtl("launchctl", ["bootout", `${domain}/${label}`]);
     for (let wait = 0; wait < 30 && loaded(label); wait++) pause(100);
   };
   const load = (label: string) => {
     for (let attempt = 0; attempt < 10; attempt++) {
-      if (exec("launchctl", ["bootstrap", domain, plist(label)]).code === 0 || loaded(label)) return;
+      if (runCtl("launchctl", ["bootstrap", domain, plist(label)]).code === 0 || loaded(label)) return;
       pause(200);
     }
   };
@@ -334,11 +334,11 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec; p
       load(unit.label);
       return status(unit.label);
     },
-    start(label) { if (!loaded(label)) load(label); else exec("launchctl", ["kickstart", `${domain}/${label}`]); return status(label); },
+    start(label) { if (!loaded(label)) load(label); else runCtl("launchctl", ["kickstart", `${domain}/${label}`]); return status(label); },
     stop(label) { unload(label); return status(label); },
     restart(label) {
       if (!loaded(label)) load(label);
-      else exec("launchctl", ["kickstart", "-k", `${domain}/${label}`]);
+      else runCtl("launchctl", ["kickstart", "-k", `${domain}/${label}`]);
       return status(label);
     },
     remove(label) { unload(label); rmSync(plist(label), { force: true }); },
@@ -359,8 +359,8 @@ export const noServiceHost: ServiceHost = {
 
 /** launchd on macOS, systemd's user manager on Linux when it answers, otherwise none. */
 export function detectServiceHost(options: { home: string; exec?: Exec } = { home: process.env.HOME ?? "" }): ServiceHost {
-  const exec = options.exec ?? execSync;
-  if (process.platform === "darwin" && typeof process.getuid === "function") return launchdHost({ home: options.home, uid: process.getuid(), exec });
-  if (process.platform === "linux" && exec("systemctl", ["--user", "show-environment"]).code === 0) return systemdHost({ home: options.home, exec, ...(process.env.XDG_CONFIG_HOME ? { configHome: process.env.XDG_CONFIG_HOME } : {}) });
+  const runCtl = options.exec ?? runCommand;
+  if (process.platform === "darwin" && typeof process.getuid === "function") return launchdHost({ home: options.home, uid: process.getuid(), exec: runCtl });
+  if (process.platform === "linux" && runCtl("systemctl", ["--user", "show-environment"]).code === 0) return systemdHost({ home: options.home, exec: runCtl, ...(process.env.XDG_CONFIG_HOME ? { configHome: process.env.XDG_CONFIG_HOME } : {}) });
   return noServiceHost;
 }

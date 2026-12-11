@@ -6,6 +6,7 @@ import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { KEY_FIELD } from "../keys/KeyRow";
+import { Select } from "../Select";
 import { AddPacks, PackRuntime, type PackRuntimeInfo } from "./BrainPacks";
 import { Segmented, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows, SettingsTag, StatusDot, Switch } from "../SettingsPrimitives";
 
@@ -86,10 +87,10 @@ export function BrainSettings({ status, onStatus }: { status: BrainStatus; onSta
                 {status.lastError && <StatusDot tone="warning" />}
               </SettingRow>
               <SettingRow title={t("brain.settings.interval")} subtitle={t("brain.settings.intervalHint")}>
-                <select aria-label={t("brain.settings.interval")} className="h-7 rounded-lg bg-app px-2 text-[13px] text-ink" value={status.syncMinutes} disabled={!status.remote || busy !== null}
+                <Select size="sm" aria-label={t("brain.settings.interval")} value={status.syncMinutes} disabled={!status.remote || busy !== null}
                   onChange={(event) => save({ syncMinutes: Number(event.target.value) })}>
                   {intervals.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? t("brain.settings.off") : t("brain.settings.everyMinutes", { count: minutes })}</option>)}
-                </select>
+                </Select>
               </SettingRow>
             </SettingsRows>
           </SettingsGroup>

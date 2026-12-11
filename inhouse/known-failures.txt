@@ -3,3 +3,7 @@
 # full-test.sh ignores these. Keep it short and justify each line in CHANGELOG.md.
 server/cloud-lending-memory.e2e.test.ts :: his own line in a thread a bot opened gets the card; Allow lets that line through, and work handed in after shuts it again
 server/cloud-lending.e2e.test.ts :: the person's Mac, lent by itself through the real connector, is usable by the owner's conversations and routines, never by what a guest left behind, a webhook or a call through a bot's API
+server/registry-c2-env.e2e.test.ts :: the desktop's one restart with a choice reaches a running server; the same value afterwards, or without a stop, does nothing
+server/registry-c2-start.e2e.test.ts :: an older database stops the start with exit 78 and one last line; restarts pile nothing up; the doctor's named choice gets back in
+server/tts/audio-length.test.ts :: an audio file's length agrees with ffprobe on audio ffmpeg encoded, to within an MP3's encoder padding
+server/github/gh-dbus.test.ts :: GitHub CLI and the D-Bus session (Linux) dials the address it is given, so OpenMausBot's dead one keeps it away from the person's keyring
