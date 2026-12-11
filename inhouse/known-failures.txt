@@ -7,3 +7,5 @@ server/registry-c2-env.e2e.test.ts :: the desktop's one restart with a choice re
 server/registry-c2-start.e2e.test.ts :: an older database stops the start with exit 78 and one last line; restarts pile nothing up; the doctor's named choice gets back in
 server/tts/audio-length.test.ts :: an audio file's length agrees with ffprobe on audio ffmpeg encoded, to within an MP3's encoder padding
 server/github/gh-dbus.test.ts :: GitHub CLI and the D-Bus session (Linux) dials the address it is given, so OpenMausBot's dead one keeps it away from the person's keyring
+server/registry-c2-start.e2e.test.ts :: the active conversation's row is missing (an older database): the start stops, "keep" gets the person back in, and it stays in
+src/components/EnginesSettings.gemini.dom.test.ts :: Settings → AI → Providers: Google AI Studio (#6352) is not offered once a Gemini server is added, nor on the chat's sign-in card
