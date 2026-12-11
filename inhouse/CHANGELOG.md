@@ -9,7 +9,7 @@ helpers in `server/inhouse-pack-manifest.ts`) and `server/host/browser.ts` back 
 `<Select>`; the brain and pack `OMB_*` names are classified (box: brain dir, bot name, activity, email domains, rules
 lock, packs dir, pack dir, tool input; server only: app URL, pack id, home and data, images-person-only, surface
 strict); `BrainMapPage` is preloaded on Cloud; pt-BR has the Brain strings; every new spawn sets `windowsHide`.
-`full-test.sh` runs vitest under `xvfb-run` on a Linux box with no display, for the electron cases.
+`full-test.sh` runs vitest under `xvfb-run` on Linux, for the electron cases: a desktop's `:0` without its X authority refuses them.
 Four cases go into `known-failures.txt`: registry-c2-env, registry-c2-start, tts audio-length and gh-dbus fail the
 same way on a clean `upstream/main` worktree on this box (11 Dec), so they are not ours.
 Second run: two more known. The Gemini sign-in card case fails on a clean `upstream/main` (22f1e2d) too; the other

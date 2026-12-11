@@ -13,7 +13,7 @@ log=$LOG/full-test-$sha.log; json=$LOG/full-test-$sha.json; fails=$LOG/full-test
 rm -f "$LOG/full-test.ok" "$json" "$fails"
 {
   echo "== full test of $sha started $(date '+%F %T')"
-  x=""; [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null && x="xvfb-run -a -s -ac"  # electron cases need an X server; -ac: a test that resets XAUTHORITY still reaches it
+  x=""; [ "$(uname)" = Linux ] && command -v xvfb-run >/dev/null && x="xvfb-run -a -s -ac"  # electron cases need an X server the run owns; a desktop :0 may refuse it
   $x pnpm vitest run --testTimeout=60000 --retry=1 --reporter=dot --reporter=json --outputFile.json="$json"; v=$?  # 60 s: this VM is ~3x slower than upstream CI
   echo "== vitest exit $v  $(date +%T)"
   pnpm broker:test;          b=$?; echo "== broker:test exit $b  $(date +%T)"
