@@ -47,16 +47,14 @@ rm -f "$LOG/full-test.ok" "$json" "$fails"
         files=$(printf '%s\n' "$unexpected" | sed 's/ :: .*//' | sort -u)
         echo "== their files again, alone: $(echo $files)"
         $x pnpm vitest run --testTimeout=60000 --reporter=dot --reporter=json --outputFile.json="$rerun" $files
-        again=$(node -e '
+        passed=$(node -e '
           let r; try { r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(3); }
-          for (const t of r.testResults || []) {
-            const failed = (t.assertionResults || []).filter((a) => a.status === "failed");
-            if (t.status === "failed" && failed.length === 0) process.exit(3);
-            for (const a of failed) console.log(`${t.name.replace(process.cwd() + "/", "")} :: ${a.fullName}`);
-          }
-        ' "$rerun") || again=$unexpected
-        flaky=$(printf '%s\n' "$unexpected" | grep -vxFf <(printf '%s\n' "$again") || true)
-        unexpected=$(printf '%s\n' "$unexpected" | grep -xFf <(printf '%s\n' "$again") || true)
+          for (const t of r.testResults || [])
+            for (const a of t.assertionResults || [])
+              if (a.status === "passed") console.log(`${t.name.replace(process.cwd() + "/", "")} :: ${a.fullName}`);
+        ' "$rerun") || passed=""
+        flaky=$(printf '%s\n' "$unexpected" | grep -xFf <(printf '%s\n' "$passed") | grep . || true)
+        unexpected=$(printf '%s\n' "$unexpected" | grep -vxFf <(printf '%s\n' "$flaky") || true)
         echo "== failed in the full run, passed alone ($(printf '%s' "$flaky" | grep -c . || true)):"; printf '%s\n' "$flaky"
         echo "== failed alone too ($(printf '%s' "$unexpected" | grep -c . || true)):"; printf '%s\n' "$unexpected"
       fi
