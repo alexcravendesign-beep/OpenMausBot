@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -73,6 +73,23 @@ describe("run file", () => {
     await expect.poll(() => (existsSync(join(dataDir, "pack-logs/news/build.log")) ? readFileSync(join(dataDir, "pack-logs/news/build.log"), "utf8") : "")).toContain("ran routine");
   });
 
+  it("skips a routine only while the job it last started is still that job, not a later process with its number", () => {
+    const dataDir = temp();
+    const news = tool(join(dataDir, "packs/news/bin"), "news", "#!/bin/sh\necho \"ran $1\"\n");
+    writeRunSpec(dataDir, process.execPath, spec(dataDir, { news }));
+    const pidFile = join(dataDir, "pack-logs/news/build.pid");
+    mkdirSync(join(dataDir, "pack-logs/news"), { recursive: true });
+    const routine = () => spawnSync(process.execPath, [join(dataDir, "packs/.runtime/run.mjs"), dataDir, "routine", "news", "build"], { encoding: "utf8" }).stdout;
+    const start = spawnSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(pidFile, JSON.stringify({ pid: process.pid, start }));
+    expect(routine()).toMatch(/^build is still running/);
+    writeFileSync(pidFile, JSON.stringify({ pid: process.pid, start: "Mon Jan  1 00:00:00 2001" }));
+    expect(routine(), "the number now belongs to another process").toMatch(/^started build/);
+    writeFileSync(pidFile, String(process.pid));
+    utimesSync(pidFile, 1_000, 1_000);
+    expect(routine(), "written before this boot").toMatch(/^started build/);
+  });
+
   it("drops only its own wrappers", () => {
     const dataDir = temp();
     const news = tool(join(dataDir, "packs/news/bin"), "news");
@@ -102,6 +119,15 @@ describe("services", () => {
     expect(calls).toEqual(["systemctl --user daemon-reload", `systemctl --user enable ${service.label}.service`, `systemctl --user restart ${service.label}.service`, expect.stringContaining("show")]);
     host.remove(service.label);
     expect(host.status(service.label)).toEqual({ state: "missing" });
+  });
+
+  it("writes a service the owner stopped without starting it, on systemd and launchd", () => {
+    const home = temp(), calls: string[] = [];
+    const exec: Exec = (command, args) => { calls.push([command, ...args].join(" ")); return { code: args[0] === "print" ? 113 : 0, stdout: "", stderr: "" }; };
+    systemdHost({ home, exec }).install(unit(home), { start: false });
+    launchdHost({ home, uid: 501, exec, pause: () => {} }).install({ ...unit(home), label: serviceLabel("launchd", home, "core", "preview") }, { start: false });
+    expect(calls.filter((call) => / (restart|start|bootstrap|kickstart) /.test(call))).toEqual([]);
+    expect(existsSync(join(home, ".config/systemd/user", `${unit(home).label}.service`))).toBe(true);
   });
 
   it("reports a unit systemd would not load as failed", () => {

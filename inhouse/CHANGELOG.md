@@ -2,6 +2,18 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-11 — packs survive a moved Node, a reused routine pid and an update with a stopped service
+
+What: each pack's state records the Node its commands, routines and services were written for; 5 s after start the
+app rewrites every pack whose Node has moved (a Homebrew upgrade drops the old versioned folder), without rerunning
+setup steps and leaving stopped services stopped. A routine's pid file holds the pid and its `ps` start time; a pid
+file from before this boot, or a live pid with another start time, no longer counts as "still running". Service
+install takes `{ start: false }`, so an update or rewrite writes a stopped service without starting it.
+Why: on a Mac a `brew upgrade node` broke every pack until each was updated by hand; a reboot could leave a routine
+skipping itself; an update briefly ran services the owner stopped.
+Core files touched: 1 (`server/index.ts`, 1 line).
+How to verify: `npx vitest run server/inhouse-packs.test.ts server/inhouse-pack-runtime.test.ts`.
+
 ## 2026-12-11 — full suite on the pack work: in-house guard fixes, four upstream failures known
 
 What: the pack and brain work broke six repo guards, now met: `server/inhouse-packs.ts` split (manifest and pack-file

@@ -54,6 +54,7 @@ interface PackState {
   stoppedServices?: string[];
   setup?: Record<string, string>;
   browserProfiles?: string[];
+  node?: string;
 }
 
 export interface PackReport {
@@ -433,7 +434,7 @@ export function createPacks(deps: PackDeps) {
   };
 
   /** Writes the run file and wrappers, then brings the pack's routines and services level with its manifest. */
-  const applyRuntime = async (id: string, manifest: PackManifest, state: PackState, report: PackReport, carried: Set<string>) => {
+  const applyRuntime = async (id: string, manifest: PackManifest, state: PackState, report: PackReport, carried: Set<string>, keepSetup = false) => {
     if (!usesRuntime(manifest) && !state.routines && !state.services && !state.commands) return;
     const run = runtime();
     const spec = await runSpecFor(id, manifest, state);
@@ -446,8 +447,8 @@ export function createPacks(deps: PackDeps) {
     const hidden: string[] = [];
     for (const [variable, from] of Object.entries(spec.secrets)) { const value = from.pack === id ? secrets[from.key] : run.secrets.get(from.pack)[from.key]; if (value) { env[variable] = value; hidden.push(value); } }
     mkdirSync(spec.env.OMB_PACK_DATA!, { recursive: true });
-    const setupDone: Record<string, string> = {};
-    for (const step of manifest.setup ?? []) {
+    const setupDone: Record<string, string> = { ...(keepSetup ? state.setup : {}) };
+    for (const step of keepSetup ? [] : manifest.setup ?? []) {
       const print = fingerprint(spec.env.OMB_PACK_DIR!, step);
       if (carried.has(step.name)) { setupDone[step.name] = print; report.setup.push({ name: step.name, ok: true, skipped: true }); continue; }
       const argv = step.run.map((part) => expand(part, placesOf(id, state.pack), spec.env));
@@ -483,13 +484,14 @@ export function createPacks(deps: PackDeps) {
       const status = run.services.install({
         label, description: `${manifest.name}: ${service.name}`, argv: runnerArgv(deps.dataDir, run.node, "service", id, service.id),
         cwd: spec.services[service.id]!.cwd, log: join(packLogDir(deps.dataDir, id), `${service.id}.log`), env: { ...RUN_AS_NODE_ENV },
-      });
+      }, { start: !state.stoppedServices?.includes(service.id) });
       services[service.id] = label;
-      report.services.push({ id: service.id, name: service.name, ...(state.stoppedServices?.includes(service.id) ? run.services.stop(label) : status) });
+      report.services.push({ id: service.id, name: service.name, ...status });
     }
     for (const [key, label] of Object.entries(state.services ?? {})) if (!(key in services)) run.services.remove(label);
     state.services = services;
     if (state.stoppedServices) state.stoppedServices = state.stoppedServices.filter((service) => service in services);
+    state.node = run.node;
   };
 
   const restartServices = async (id: string) => {
@@ -820,7 +822,25 @@ export function createPacks(deps: PackDeps) {
     return PASS;
   };
 
-  return { install, installMany, browse, list, answer, remove, serviceAction, routes, packsDir };
+  /** Rewrites the commands, routines and services of packs written for a Node that has since moved, as a Homebrew upgrade does. */
+  const repoint = async (): Promise<{ moved: string[]; failed: string[] }> => {
+    const node = deps.runtime?.node, moved: string[] = [], failed: string[] = [];
+    if (!node) return { moved, failed };
+    for (const id of installedIds()) {
+      const state = readState(id), manifest = installedManifest(id);
+      if (!state || !manifest || state.node === node || (!state.commands?.length && !state.routines && !state.services)) continue;
+      try {
+        await applyRuntime(id, manifest, state, emptyReport(manifest, []), new Set(), true);
+        writeState(state);
+        moved.push(id);
+      } catch (error) {
+        failed.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { moved, failed };
+  };
+
+  return { install, installMany, browse, list, answer, remove, serviceAction, repoint, routes, packsDir };
 }
 
 export type Packs = ReturnType<typeof createPacks>;

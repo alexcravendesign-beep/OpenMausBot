@@ -113,8 +113,9 @@ export const packLogDir = (dataDir: string, pack: string) => join(dataDir, "pack
 export const packDataDir = (dataDir: string, pack: string) => join(dataDir, "pack-data", pack);
 
 const RUNNER = String.raw`#!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const [dataDir, mode, pack, name, ...rest] = process.argv.slice(2);
@@ -130,16 +131,32 @@ const entry = mode === "exec" ? (spec.commands[name] ? { argv: [spec.commands[na
   : mode === "service" ? spec.services[name] : mode === "routine" ? spec.routines[name] : null;
 if (!entry) fail("The pack " + pack + " has no " + (mode === "exec" ? "command" : mode) + " " + name + ".");
 fs.mkdirSync(env.OMB_PACK_DATA, { recursive: true });
+function startOf(pid) {
+  const shown = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", windowsHide: true });
+  return shown.status === 0 ? shown.stdout.trim() : "";
+}
+function lastRun(file) {
+  let last;
+  try {
+    if (fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) return 0;
+    last = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch { return 0; }
+  const pid = typeof last === "number" ? last : last?.pid;
+  if (!(pid > 0)) return 0;
+  try { process.kill(pid, 0); } catch { return 0; }
+  return !last.start || startOf(pid) === last.start ? pid : 0;
+}
 if (mode === "routine") {
   const logs = path.join(dataDir, "pack-logs", pack);
   fs.mkdirSync(logs, { recursive: true });
   const pidFile = path.join(logs, name + ".pid");
-  try { const pid = Number(fs.readFileSync(pidFile, "utf8")); if (pid > 0) { process.kill(pid, 0); console.log(name + " is still running (pid " + pid + ")"); process.exit(0); } } catch {}
+  const running = lastRun(pidFile);
+  if (running) { console.log(name + " is still running (pid " + running + ")"); process.exit(0); }
   const log = fs.openSync(path.join(logs, name + ".log"), "a");
   fs.writeSync(log, "== " + new Date().toISOString() + " " + name + " started\n");
   const child = spawn(entry.argv[0], entry.argv.slice(1), { cwd: entry.cwd, env, detached: true, stdio: ["ignore", log, log], windowsHide: true });
   child.on("error", (error) => { fs.writeSync(log, name + " could not start: " + error.message + "\n"); process.exit(1); });
-  if (child.pid) { fs.writeFileSync(pidFile, String(child.pid)); child.unref(); console.log("started " + name + " (pid " + child.pid + ")"); process.exit(0); }
+  if (child.pid) { fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, start: startOf(child.pid) })); child.unref(); console.log("started " + name + " (pid " + child.pid + ")"); process.exit(0); }
 } else if (mode === "service" && entry.repeatSeconds) {
   let child = null, stopping = false;
   const again = () => { child = null; if (!stopping) setTimeout(tick, entry.repeatSeconds * 1000); };
@@ -207,7 +224,7 @@ export interface ServiceStatus { state: ServiceState; detail?: string; pid?: num
 export interface ServiceUnit { label: string; description: string; argv: string[]; cwd: string; log: string; env?: Record<string, string> }
 export interface ServiceHost {
   kind: "systemd" | "launchd" | "none";
-  install(unit: ServiceUnit): ServiceStatus;
+  install(unit: ServiceUnit, options?: { start?: boolean }): ServiceStatus;
   start(label: string): ServiceStatus;
   stop(label: string): ServiceStatus;
   restart(label: string): ServiceStatus;
@@ -251,7 +268,7 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
   };
   return {
     kind: "systemd",
-    install(unit) {
+    install(unit, options) {
       mkdirSync(unitDir, { recursive: true });
       mkdirSync(dirname(unit.log), { recursive: true });
       logs.set(unit.label, unit.log);
@@ -264,7 +281,7 @@ export function systemdHost(options: { home: string; exec?: Exec; configHome?: s
       ].join("\n"));
       ctl("daemon-reload");
       ctl("enable", `${unit.label}.service`);
-      ctl("restart", `${unit.label}.service`);
+      if (options?.start !== false) ctl("restart", `${unit.label}.service`);
       return status(unit.label);
     },
     start(label) { ctl("start", `${label}.service`); return status(label); },
@@ -312,7 +329,7 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec; p
   };
   return {
     kind: "launchd",
-    install(unit) {
+    install(unit, options) {
       mkdirSync(agentDir, { recursive: true });
       mkdirSync(dirname(unit.log), { recursive: true });
       writeFileSync(plist(unit.label), [
@@ -331,7 +348,7 @@ export function launchdHost(options: { home: string; uid: number; exec?: Exec; p
         "</dict></plist>", "",
       ].join("\n"));
       unload(unit.label);
-      load(unit.label);
+      if (options?.start !== false) load(unit.label);
       return status(unit.label);
     },
     start(label) { if (!loaded(label)) load(label); else runCtl("launchctl", ["kickstart", `${domain}/${label}`]); return status(label); },

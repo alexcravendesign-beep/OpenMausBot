@@ -79,7 +79,7 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
   const dataDir = temp();
   let brainConfig: BrainConfig | null = null;
   const brain = createInhouseBrain({ dataDir, config: () => brainConfig ?? undefined, save: (next) => { brainConfig = next; }, mayManage: () => true, personName: () => "Nick" });
-  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>(), restarts: [] as string[] };
+  const machine = { routines: new Map<string, PackRoutine>(), services: new Map<string, ServiceUnit & { state: "running" | "stopped" }>(), restarts: [] as string[], started: [] as string[], node: process.execPath };
   const calls = { teams: 0, written: [] as string[], imported: [] as string[], profiles: [] as Array<{ id: string; cdpUrl?: string }>, cdpUrls: {} as Record<string, string>, assigned: [] as string[], rules: "", library: false, memoryFor: [] as string[] };
   const packs = createPacks({
     dataDir, skillsRoot: join(dataDir, "skills-library"), mayManage: (auth) => auth === OWNER, personName: () => "Nick",
@@ -100,10 +100,15 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
     enableSkillsLibrary: () => { calls.library = true; },
     botId: (folder) => (folder === "office-bot" ? "id-customer-office" : null),
     runtime: {
-      node: process.execPath, appUrl: () => "http://127.0.0.1:9", platform: "linux", path: options.path ?? process.env.PATH ?? "", secrets: brain.packSecrets,
+      get node() { return machine.node; }, appUrl: () => "http://127.0.0.1:9", platform: "linux", path: options.path ?? process.env.PATH ?? "", secrets: brain.packSecrets,
       services: {
         kind: "systemd",
-        install: (unit) => (machine.services.set(unit.label, { ...unit, state: "running" }), { state: "running" }),
+        install: (unit, options) => {
+          const state = options?.start === false ? "stopped" : "running";
+          if (state === "running") machine.started.push(unit.label);
+          machine.services.set(unit.label, { ...unit, state });
+          return { state };
+        },
         start: (label) => (machine.services.get(label)!.state = "running", { state: "running" }),
         stop: (label) => (machine.services.get(label)!.state = "stopped", { state: "stopped" }),
         restart: (label) => (machine.restarts.push(label), { state: machine.services.get(label)?.state ?? "missing" }),
@@ -124,6 +129,35 @@ function setup(options: { importOnly?: string[]; memoryDir?: (folder: string, bo
 }
 
 describe("packs", () => {
+  it("rewrites a pack's commands, routines and services for the Node the app now runs on, keeping a stopped service stopped", async () => {
+    const { call, machine, dataDir, packs } = setup();
+    const source = temp();
+    put(source, "pack.json", JSON.stringify({
+      format: PACK_FORMAT, id: "news", name: "News", team: "office.json",
+      commands: [{ name: "news", path: "bin/news", description: "Build a story" }],
+      routines: [{ id: "digest", name: "Digest", run: ["news", "digest"], everyMinutes: 60, bot: "Office Bot" }],
+      services: [{ id: "relay", name: "Relay", run: ["news", "relay"] }, { id: "preview", name: "Preview", run: ["news", "preview"] }],
+      setup: [{ name: "count", run: ["sh", "-c", "echo x >> {data}/setup-runs"] }],
+    }));
+    put(source, "office.json", JSON.stringify(teamDocument("office", "Office Bot")));
+    put(source, "bin/news", "#!/bin/sh\necho news\n");
+    expect((await call("POST", "/api/packs/install", { source }))!.status).toBe(201);
+    await call("POST", "/api/packs/news/services/relay/stop");
+    expect(await packs.repoint(), "nothing to do while Node stays put").toEqual({ moved: [], failed: [] });
+
+    machine.node = "/opt/homebrew/Cellar/node/23.1.0/bin/node";
+    machine.started.length = 0;
+    expect(await packs.repoint()).toEqual({ moved: ["news"], failed: [] });
+    expect(readFileSync(join(dataDir, "packs/.bin/news"), "utf8")).toContain("'/opt/homebrew/Cellar/node/23.1.0/bin/node'");
+    expect([...machine.routines.values()][0]!.code).toContain("/opt/homebrew/Cellar/node/23.1.0/bin/node");
+    const units = [...machine.services.values()];
+    expect(units.map((unit) => unit.argv[0])).toEqual(["/opt/homebrew/Cellar/node/23.1.0/bin/node", "/opt/homebrew/Cellar/node/23.1.0/bin/node"]);
+    expect(units.map((unit) => `${unit.label.split("-").at(-1)}:${unit.state}`).sort()).toEqual(["preview:running", "relay:stopped"]);
+    expect(machine.started.map((label) => label.split("-").at(-1))).toEqual(["preview"]);
+    expect(readFileSync(join(dataDir, "pack-data/news/setup-runs"), "utf8"), "setup steps do not run again").toBe("x\n");
+    expect(await packs.repoint()).toEqual({ moved: [], failed: [] });
+  });
+
   it("gives each bot its own topics and the shared ones it holds, keeping topics the customer changed", async () => {
     const { call, calls, dataDir } = setup();
     const source = pack();
@@ -492,8 +526,10 @@ describe("packs", () => {
     machine.restarts.length = 0;
     await call("POST", "/api/packs/news/answers", { answers: { "api-key": "another-news-key" } });
     expect(machine.restarts, "a service the owner stopped stays stopped").toEqual([]);
+    machine.started.length = 0;
     expect((await call("POST", "/api/packs/news/update", {}))!.status).toBe(200);
     expect(machine.services.get(label)!.state, "an update keeps a stopped service stopped").toBe("stopped");
+    expect(machine.started, "an update never starts a stopped service, even briefly").not.toContain(label);
     await call("POST", "/api/packs/news/services/relay/start");
     machine.services.get(label)!.state = "stopped";
     await call("POST", "/api/packs/news/answers", { answers: { "api-key": "secret-news-key" } });
