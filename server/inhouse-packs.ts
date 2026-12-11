@@ -837,7 +837,8 @@ export function createPacks(deps: PackDeps) {
       const state = readState(id), manifest = installedManifest(id);
       if (!state || !manifest || state.node === node || (!state.commands?.length && !state.routines && !state.services)) continue;
       try {
-        const spec = JSON.parse(readFileSync(runSpecPath(deps.dataDir, id), "utf8")) as RunSpec;
+        const saved = JSON.parse(readFileSync(runSpecPath(deps.dataDir, id), "utf8")) as RunSpec;
+        const spec = { ...saved, tools: saved.tools.map((tool) => ({ ...tool, argv: runnerArgv(deps.dataDir, node, "exec", id, tool.argv.at(-1)!) })) };
         writeRunSpec(deps.dataDir, node, spec, state.commands ?? []);
         for (const [routine, routineId] of Object.entries(state.routines ?? {})) deps.runtime!.setRoutineCode(routineId, routineCode(node, id, routine));
         for (const service of manifest.services ?? []) {

@@ -154,6 +154,7 @@ describe("packs", () => {
     expect(readFileSync(join(dataDir, "packs/.bin/news"), "utf8")).toContain("'/opt/homebrew/Cellar/node/23.1.0/bin/node'");
     expect([...machine.routines.values()][0]!.code).toContain("/opt/homebrew/Cellar/node/23.1.0/bin/node");
     expect([...machine.routines.values()][0]!.everyMinutes, "the owner's schedule stays").toBe(15);
+    expect(JSON.parse(readFileSync(join(dataDir, "pack-state/news.run.json"), "utf8")).tools).toMatchObject([{ name: "news", argv: ["/opt/homebrew/Cellar/node/23.1.0/bin/node", expect.any(String), dataDir, "exec", "news", "news"] }]);
     expect(machine.brainCalls, "a brain the owner turned off stays off").toBe(0);
     const units = [...machine.services.values()];
     expect(units.map((unit) => unit.argv[0])).toEqual(["/opt/homebrew/Cellar/node/23.1.0/bin/node", "/opt/homebrew/Cellar/node/23.1.0/bin/node"]);
