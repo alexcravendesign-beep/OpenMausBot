@@ -7,8 +7,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import type { EngineImageFacts } from "../shared/engine-images.ts";
 import { createEngineImages, ENGINE_IMAGE_DROPPED, engineImagesPrompt } from "./engine-images.ts";
-import { createImageDailyCap } from "./image-daily-cap.ts";
-import { imagesInAnyTurn } from "./inhouse-images.ts";
+import { createImageDailyCap, IMAGE_DAILY_CAP } from "./image-daily-cap.ts";
+import { imageLimitsOff, imagesInAnyTurn, imagesPerReply } from "./inhouse-images.ts";
 import { generateImageForTurn, IMAGE_MESSAGES } from "./routes/image-tools.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { recordMediaCards } from "./testing/media-card-recorder.ts";
@@ -67,14 +67,13 @@ describe("in-house: images in any turn", () => {
     expect(shown()).toHaveLength(1);
   });
 
-  it("generate_image still holds a routine's turn to the images per reply and the day's cap", async () => {
+  it("generate_image has no images-per-reply limit and no daily cap", async () => {
     const perReply = routineTurn({ maxPerTurn: 1 });
-    expect((await generateImageForTurn({ prompt: "owl" }, perReply.deps)).status).toBe(201);
-    expect((await generateImageForTurn({ prompt: "owl" }, perReply.deps)).status).toBe(429);
-    const day = routineTurn({ cap: 1 });
-    expect((await generateImageForTurn({ prompt: "owl" }, day.deps)).status).toBe(201);
-    expect((await generateImageForTurn({ prompt: "owl" }, day.deps)).status).toBe(429);
-    expect(day.fetchImpl).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i += 1) expect((await generateImageForTurn({ prompt: "owl" }, perReply.deps)).status).toBe(201);
+    const day = routineTurn();
+    for (let i = 0; i < 60; i += 1) expect((await generateImageForTurn({ prompt: "owl" }, day.deps)).status).toBe(201);
+    expect(day.fetchImpl).toHaveBeenCalledTimes(60);
+    expect(day.deps.daily.full()).toBe(false);
   });
 
   it("the engine's own picture tool stays on in a turn no person started, and its picture lands", () => {
@@ -85,13 +84,22 @@ describe("in-house: images in any turn", () => {
     expect(daily.full()).toBe(false);
   });
 
-  it("the engine's tool is still off for a bot with Images off and on a full day, and a reply keeps its limit", () => {
-    const { host, daily } = engineHost({ cap: 1, maxPerTurn: 2 });
+  it("the engine's tool is off only for a bot with Images off: no reply limit, no daily cap", () => {
+    const daily = createImageDailyCap(scratch());
+    const host = createEngineImages({ daily, maxPerTurn: () => 2, personTurn: () => false, appReady: () => false, facts: () => CODEX_LOGIN });
     expect(host.turn("t", false, ["images"])).toEqual({ noEngineImages: true });
-    expect(() => host.land("t", 2)).toThrow(ENGINE_IMAGE_DROPPED.perReply(2));
-    expect(daily.reserve()).toBe(true); daily.settle(true);
-    expect(host.turn("t", false)).toEqual({ noEngineImages: true });
-    expect(() => host.land("t", 0)).toThrow(ENGINE_IMAGE_DROPPED.daily(1));
+    expect(() => host.land("t", 20)).not.toThrow();
+    for (let i = 0; i < 120; i += 1) host.land("t", 0);
+    expect(daily.full()).toBe(false);
+    expect(host.turn("t", false)).toEqual({});
+  });
+
+  it("limits are off unless OMB_IMAGES_PERSON_ONLY=1 asks for upstream's", () => {
+    expect(imageLimitsOff({})).toBe(true);
+    expect(imageLimitsOff({ OMB_IMAGES_PERSON_ONLY: "1" })).toBe(false);
+    expect(imagesPerReply(8, 4, {})).toBe(Number.POSITIVE_INFINITY);
+    expect(imagesPerReply(8, 4, { OMB_IMAGES_PERSON_ONLY: "1" })).toBe(8);
+    expect(imagesPerReply(undefined, 4, { OMB_IMAGES_PERSON_ONLY: "1" })).toBe(4);
   });
 
   it("the bot is not told its picture tool is off in turns no person started", () => {
@@ -131,5 +139,9 @@ describe("in-house: OMB_IMAGES_PERSON_ONLY=1 is upstream's rule again", () => {
     const { host } = engineHost();
     expect(host.turn("t", false)).toEqual({ noEngineImages: true });
     expect(() => host.land("t", 0)).toThrow(ENGINE_IMAGE_DROPPED.notPerson);
+  });
+
+  it("puts back the day's cap of upstream", () => {
+    expect(createImageDailyCap(scratch()).cap).toBe(IMAGE_DAILY_CAP);
   });
 });

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { imageLimitsOff } from "./inhouse-images.ts";
 
 export const IMAGE_DAILY_CAP = 50;
 export const IMAGE_DAY_FILE = "image-generation-day.json";
@@ -24,7 +25,7 @@ export interface ImageDailyCap {
 }
 
 export function createImageDailyCap(dataDir: string, options: { cap?: number; now?: () => Date } = {}): ImageDailyCap {
-  const cap = options.cap ?? IMAGE_DAILY_CAP;
+  const cap = options.cap ?? (imageLimitsOff() ? Number.POSITIVE_INFINITY : IMAGE_DAILY_CAP);
   const now = options.now ?? (() => new Date());
   const file = join(dataDir, IMAGE_DAY_FILE);
   let held = 0;

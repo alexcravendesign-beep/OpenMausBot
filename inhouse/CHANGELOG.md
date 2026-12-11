@@ -2,6 +2,20 @@
 
 One entry per feature, newest first. Format: date, title, what, why, core files touched (count + lines), how to verify, kill-question answers.
 
+## 2026-12-11 — no image limits: the day's cap and the images per reply are off
+
+Nick: "make sure there were no limits". Upstream caps images at 50 a day across the installation (100 from 0.1.199) and,
+since #8314, counts Codex's own `image_gen` too and switches that tool off for every bot once the day is full. On
+11 Dec the Craven box hit 50 at 14:25 and GPT Designer could make no pictures until midnight; replies were also cut at
+the "Images per reply" setting (8), dropping pictures already made.
+
+What: `imageLimitsOff()` and `imagesPerReply()` in `server/inhouse-images.ts`. `createImageDailyCap` defaults to no cap
+(`server/image-daily-cap.ts`, one line), and the per-reply limit in `server/engine-images.ts` and
+`server/routes/image-tools.ts` reads `imagesPerReply()` (one line each). A bot's own Images switch still holds.
+`OMB_IMAGES_PERSON_ONLY=1` restores upstream's limits with the rest of its image rules, so upstream's tests are unchanged.
+Verify: `server/inhouse-images.test.ts` (60 images in a row, no per-reply cut, the env switch back). On every sync, if
+upstream adds another image limit, switch it off here too.
+
 ## 2026-12-10 — tests: test servers keep upstream wording, see no machine CLIs, and count weeks over a clock change
 
 What: (1) `verificationServerEnvironment` in `scripts/control-omb.ts` passes `OMB_SURFACE_STRICT` and

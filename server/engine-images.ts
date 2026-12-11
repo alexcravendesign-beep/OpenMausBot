@@ -8,7 +8,7 @@ import type { ToolScope } from "../shared/tool-scope.ts";
 import { engineImageTool, type EngineImageFacts, type EngineImageTool } from "../shared/engine-images.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./drivers/codex-catalog.ts";
 import type { ImageDailyCap } from "./image-daily-cap.ts";
-import { imagesInAnyTurn, ownPictureToolFirst } from "./inhouse-images.ts";
+import { imagesInAnyTurn, imagesPerReply, ownPictureToolFirst } from "./inhouse-images.ts";
 
 const PAID_BY: Record<EngineImageTool["engine"], string> = { codex: "it is counted against the person's ChatGPT plan", grok: "it works only if the person's Grok account has SuperGrok" };
 
@@ -78,7 +78,7 @@ export function createEngineImages(deps: EngineImagesDeps) {
      * reply already has. A refused picture was made already, so it is dropped with the line saying why. */
     land(threadId: string, inReply: number): void {
       if (!imagesInAnyTurn() && !(person.get(threadId) ?? deps.personTurn(threadId))) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.notPerson);
-      const limit = deps.maxPerTurn() ?? IMAGE_MAX_PER_TURN_DEFAULT;
+      const limit = imagesPerReply(deps.maxPerTurn(), IMAGE_MAX_PER_TURN_DEFAULT);
       if (inReply >= limit) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.perReply(limit));
       if (!deps.daily.reserve()) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.daily(deps.daily.cap));
       deps.daily.settle(true);

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
 import type { MediaCardAsk } from "../../shared/media-card.ts";
 import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
-import { imagesInAnyTurn } from "../inhouse-images.ts";
+import { imagesInAnyTurn, imagesPerReply } from "../inhouse-images.ts";
 import {
   generateImage, generateImageWith, imageChosenInSettings, imageGenerationReady, imageProviderKey, imageProviderName, imageSlots, markupProblem, pngInfo, shouldUseFallback,
   type GeneratedImage, type GeneratedSlotImage, type ImageCredentials, type ImageInput, type ImageRequest, type ImageSlot,
@@ -145,7 +145,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!deps.personTurn && !imagesInAnyTurn()) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
-  const limit = deps.cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT;
+  const limit = imagesPerReply(deps.cfg.imageGen?.maxPerTurn, IMAGE_MAX_PER_TURN_DEFAULT);
   // A saved image is a working file, not part of the reply: only the day's cap counts it.
   if (!saveAs && turn.shown() + (deps.inFlight.get(turn.key) ?? 0) >= limit) {
     return { status: 429, body: { error: `This turn already has ${limit} images, the most the person allows per reply. Send what you have.` } };
